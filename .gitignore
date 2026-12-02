@@ -1,0 +1,37 @@
+# Virtual Environment
+venv/
+env/
+ENV/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local Model & Data Caches (Restricted to D: Drive)
+.cache/
+docker_data/
+*.log
+*.pkl
+*.bin
+*.safetensors
+
+# Environment & Secret Keys
+.env
+.env.*
+!.env.example
+
+# Temporary / Local Scratch Files
+temporary.txt
+SolarNova_Final_Question_and_Answer.pdf
+enterprise_rag_specification.html
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

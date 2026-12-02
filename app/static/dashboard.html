@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Enterprise Hybrid RAG Platform</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    code, pre { font-family: 'JetBrains Mono', monospace; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+  <!-- Top Navigation Bar -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50 px-6 py-3.5 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="h-9 w-9 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/20">
+        <i class="fa-solid fa-brain text-lg"></i>
+      </div>
+      <div>
+        <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+          Enterprise Hybrid RAG
+          <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            v1.0 Operational
+          </span>
+        </h1>
+        <p class="text-xs text-slate-400">Dense + BM25 Hybrid Fusion • Cross-Encoder Reranking • Claim Verification</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <a href="/docs" target="_blank" class="text-xs font-medium px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center gap-1.5 border border-slate-700">
+        <i class="fa-solid fa-code"></i> Swagger API Docs
+      </a>
+      <a href="/v1/health" target="_blank" class="text-xs font-medium px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center gap-1.5 border border-slate-700">
+        <i class="fa-solid fa-heart-pulse text-emerald-400"></i> Health Probe
+      </a>
+    </div>
+  </header>
+
+  <!-- Main Content Layout -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Left Column: Ingestion & Document Manager -->
+    <div class="lg:col-span-4 flex flex-col gap-6">
+      <!-- Ingestion Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+            <i class="fa-solid fa-cloud-arrow-up text-indigo-400"></i> Document Ingestion
+          </h2>
+          <span class="text-xs text-slate-500">SHA-256 Deduplicated</span>
+        </div>
+
+        <form id="ingestForm" class="space-y-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Tenant ID</label>
+            <input type="text" id="tenantId" value="enterprise_corp" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Upload Document (.txt, .md, .pdf)</label>
+            <div id="dropZone" class="border-2 border-dashed border-slate-700 hover:border-indigo-500/50 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/50">
+              <i class="fa-solid fa-file-arrow-up text-2xl text-slate-500 mb-2"></i>
+              <p class="text-xs text-slate-300 font-medium">Click to browse or drop file</p>
+              <p id="selectedFileName" class="text-xs text-indigo-400 font-mono mt-1"></p>
+              <input type="file" id="fileInput" class="hidden" accept=".txt,.md,.pdf">
+            </div>
+          </div>
+
+          <button type="submit" id="ingestBtn" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2 rounded-lg text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20">
+            <i class="fa-solid fa-bolt"></i> Ingest & Index Document
+          </button>
+        </form>
+
+        <div id="ingestResult" class="mt-4 hidden p-3 rounded-lg text-xs font-mono bg-slate-950 border border-slate-800 text-slate-300"></div>
+      </div>
+
+      <!-- Quick Benchmark Questions -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
+          <i class="fa-solid fa-vial text-amber-400"></i> Golden Benchmark Presets
+        </h2>
+        <div class="space-y-2">
+          <button onclick="setQuery('What aggregate monthly service uptime is guaranteed for the Enterprise Intelligence Platform?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
+            <span class="font-semibold text-indigo-400">[Keyword]</span> Monthly uptime commitment & maintenance
+          </button>
+          <button onclick="setQuery('What is the required engineering response time for Severity 1 incidents?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
+            <span class="font-semibold text-indigo-400">[Keyword]</span> Severity 1 incident response SLA
+          </button>
+          <button onclick="setQuery('What cryptographic standards ensure data protection during network transmission?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
+            <span class="font-semibold text-emerald-400">[Semantic]</span> Encryption & transmission standards
+          </button>
+          <button onclick="setQuery('What is the corporate discount policy for quantum computing hardware modules?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
+            <span class="font-semibold text-rose-400">[Abstention Test]</span> Quantum hardware policy (Out of context)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Query Execution & Results -->
+    <div class="lg:col-span-8 flex flex-col gap-6">
+      <!-- Query Box -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <form id="askForm" class="flex flex-col gap-3">
+          <label class="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+            <span class="flex items-center gap-2"><i class="fa-solid fa-magnifying-glass text-indigo-400"></i> Ask Platform</span>
+            <span class="text-xs text-slate-500 font-normal">Hybrid RRF + Cross-Encoder Reranking</span>
+          </label>
+          <div class="relative">
+            <textarea id="queryInput" rows="2" placeholder="Ask a question about SLA policies, response times, or compliance..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"></textarea>
+          </div>
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-slate-400">Top-K Chunks:</span>
+              <select id="topK" class="bg-slate-950 border border-slate-700 text-xs rounded px-2 py-1 text-slate-300">
+                <option value="3">3</option>
+                <option value="5" selected>5</option>
+                <option value="10">10</option>
+              </select>
+            </div>
+            <button type="submit" id="askBtn" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-5 py-2 rounded-lg text-sm transition flex items-center gap-2 shadow-lg shadow-indigo-600/20">
+              <i class="fa-solid fa-paper-plane text-xs"></i> Execute Pipeline
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Result Card -->
+      <div id="resultCard" class="hidden flex flex-col gap-6">
+        <!-- Answer Display -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">
+          <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
+            <div class="flex items-center gap-2.5">
+              <span id="statusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full uppercase tracking-wider"></span>
+              <span id="faithfulnessBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700"></span>
+            </div>
+            <span id="totalLatencyPill" class="text-xs font-mono px-2.5 py-1 rounded bg-slate-950 text-indigo-400 border border-slate-800"></span>
+          </div>
+
+          <div class="prose prose-invert max-w-none">
+            <p id="answerText" class="text-slate-100 text-base leading-relaxed"></p>
+          </div>
+
+          <!-- Abstention or Failure Notice -->
+          <div id="noticeBox" class="hidden mt-4 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-center gap-2.5">
+            <i class="fa-solid fa-triangle-exclamation text-amber-400 text-sm"></i>
+            <span id="noticeText"></span>
+          </div>
+        </div>
+
+        <!-- Latency Telemetry Waterfall -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
+            <i class="fa-solid fa-stopwatch text-indigo-400"></i> Microsecond Stage Latency Profiling
+          </h3>
+          <div id="latencyGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono"></div>
+        </div>
+
+        <!-- Citations Inspector -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
+            <i class="fa-solid fa-quote-left text-indigo-400"></i> Verified Citations & Parent Contexts
+          </h3>
+          <div id="citationsList" class="space-y-3"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+    const selectedFileName = document.getElementById('selectedFileName');
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('border-indigo-500'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-indigo-500'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('border-indigo-500');
+      if (e.dataTransfer.files.length) {
+        fileInput.files = e.dataTransfer.files;
+        selectedFileName.textContent = e.dataTransfer.files[0].name;
+      }
+    });
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length) selectedFileName.textContent = fileInput.files[0].name;
+    });
+
+    function setQuery(text) {
+      document.getElementById('queryInput').value = text;
+      document.getElementById('queryInput').focus();
+    }
+
+    // Ingest Handler
+    document.getElementById('ingestForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('ingestBtn');
+      const resultBox = document.getElementById('ingestResult');
+      if (!fileInput.files.length) {
+        alert('Please select a file to ingest.');
+        return;
+      }
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Ingesting...';
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+      formData.append('tenant_id', document.getElementById('tenantId').value);
+
+      try {
+        const res = await fetch('/v1/ingest', { method: 'POST', body: formData });
+        const data = await res.json();
+        resultBox.classList.remove('hidden');
+        resultBox.innerHTML = `<strong>Status:</strong> ${data.status.toUpperCase()}<br><strong>Document ID:</strong> ${data.document_id}<br><strong>Chunks Created:</strong> ${data.total_chunks_created}<br><strong>SHA-256:</strong> ${data.sha256_hash.substring(0, 16)}...`;
+      } catch (err) {
+        resultBox.classList.remove('hidden');
+        resultBox.innerHTML = `<span class="text-rose-400">Error: ${err.message}</span>`;
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt"></i> Ingest & Index Document';
+      }
+    });
+
+    // Ask Handler
+    document.getElementById('askForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const query = document.getElementById('queryInput').value.trim();
+      if (!query) return;
+
+      const btn = document.getElementById('askBtn');
+      const resultCard = document.getElementById('resultCard');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processing...';
+
+      try {
+        const res = await fetch('/v1/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: query,
+            tenant_id: document.getElementById('tenantId').value || 'enterprise_corp',
+            top_k: parseInt(document.getElementById('topK').value)
+          })
+        });
+        const data = await res.json();
+        renderResult(data);
+        resultCard.classList.remove('hidden');
+      } catch (err) {
+        alert('Error querying platform: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-paper-plane text-xs"></i> Execute Pipeline';
+      }
+    });
+
+    function renderResult(data) {
+      const statusBadge = document.getElementById('statusBadge');
+      const faithfulnessBadge = document.getElementById('faithfulnessBadge');
+      const totalLatencyPill = document.getElementById('totalLatencyPill');
+      const answerText = document.getElementById('answerText');
+      const noticeBox = document.getElementById('noticeBox');
+      const noticeText = document.getElementById('noticeText');
+
+      // Status Badge
+      if (data.status === 'SUCCESS') {
+        statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
+        statusBadge.textContent = 'GROUNDED SUCCESS';
+        noticeBox.classList.add('hidden');
+      } else {
+        statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20';
+        statusBadge.textContent = 'CALIBRATED ABSTENTION';
+        noticeBox.classList.remove('hidden');
+        noticeText.textContent = data.reason || 'Sufficient evidence not found in indexed documents.';
+      }
+
+      // Faithfulness
+      const faith = data.verification_report?.faithfulness_score != null ? Math.round(data.verification_report.faithfulness_score * 100) : 0;
+      faithfulnessBadge.textContent = `Faithfulness: ${faith}%`;
+
+      // Answer format with citation highlights
+      let formattedAnswer = data.answer.replace(/\[(\d+)\]/g, '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">[$1]</span>');
+      answerText.innerHTML = formattedAnswer;
+
+      // Latency Waterfall
+      const latency = data.latency_ms || {};
+      totalLatencyPill.textContent = `${latency.total_ms?.toFixed(1) || 0} ms Total`;
+
+      const latencyGrid = document.getElementById('latencyGrid');
+      latencyGrid.innerHTML = `
+        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+          <div class="text-slate-500 text-[10px]">DENSE (QDRANT)</div>
+          <div class="text-slate-200 font-semibold">${latency.dense_lookup_ms?.toFixed(2) || 0} ms</div>
+        </div>
+        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+          <div class="text-slate-500 text-[10px]">SPARSE (BM25)</div>
+          <div class="text-slate-200 font-semibold">${latency.bm25_lookup_ms?.toFixed(2) || 0} ms</div>
+        </div>
+        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+          <div class="text-slate-500 text-[10px]">RERANKER (BGE)</div>
+          <div class="text-indigo-400 font-semibold">${latency.rerank_ms?.toFixed(2) || 0} ms</div>
+        </div>
+        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+          <div class="text-slate-500 text-[10px]">VERIFICATION</div>
+          <div class="text-emerald-400 font-semibold">${latency.verification_ms?.toFixed(2) || 0} ms</div>
+        </div>
+      `;
+
+      // Citations List
+      const citationsList = document.getElementById('citationsList');
+      citationsList.innerHTML = '';
+      if (!data.citations || data.citations.length === 0) {
+        citationsList.innerHTML = '<p class="text-xs text-slate-500 italic">No citations attached to this response.</p>';
+      } else {
+        data.citations.forEach(c => {
+          const div = document.createElement('div');
+          div.className = 'bg-slate-950 border border-slate-800/80 rounded-lg p-3 text-xs';
+          div.innerHTML = `
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="font-semibold text-indigo-400">[${c.citation_id}] ${c.section_title || 'Section'}</span>
+              <span class="text-[10px] text-slate-500 font-mono">Score: ${c.highest_score?.toFixed(3) || 'N/A'}</span>
+            </div>
+            <p class="text-slate-300 leading-relaxed">${c.parent_text}</p>
+          `;
+          citationsList.appendChild(div);
+        });
+      }
+    }
+  </script>
+</body>
+</html>

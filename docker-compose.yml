@@ -1,0 +1,68 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.19.0
+    container_name: enterpriserag_qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"   # REST API & Web Dashboard (http://localhost:6333/dashboard)
+      - "6334:6334"   # gRPC API
+    volumes:
+      # Data persisted strictly on D: drive
+      - ./docker_data/qdrant_storage:/qdrant/storage
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+      - QDRANT__LOG_LEVEL=INFO
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - rag_network
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: enterpriserag_postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: enterprise_rag
+      POSTGRES_USER: rag_admin
+      POSTGRES_PASSWORD: rag_secret_password
+    volumes:
+      # Data persisted strictly on D: drive
+      - ./docker_data/postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag_admin -d enterprise_rag"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - rag_network
+
+  rag_api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: enterpriserag_api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://rag_admin:rag_secret_password@postgres:5432/enterprise_rag
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - APP_PORT=8000
+      - APP_HOST=0.0.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    networks:
+      - rag_network
+
+networks:
+  rag_network:
+    driver: bridge
