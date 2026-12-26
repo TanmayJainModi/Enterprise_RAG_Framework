@@ -2,7 +2,8 @@
 Quality Guardrails & Calibrated Abstention Gate (Phase 4: Task 4.3)
 
 Applies a dual-check gate to prevent delivery of unverified or hallucinated responses:
-1. Retrieval Gate: Verifies top cross-encoder relevance >= threshold (default 0.60)
+1. Retrieval Gate: Verifies top cross-encoder relevance >= threshold (default 0.60).
+   Below it, an answer the LLM wrote is still considered, but every claim must be supported.
 2. Verification Gate: Verifies that factual claims are SUPPORTED by cited blocks
 """
 
@@ -77,7 +78,11 @@ class QualityGuardrail:
         
         # --- GATE 2: Retrieval Confidence Check ---
         top_retrieval_score = context.blocks[0].highest_score if context.blocks else 0.0
-        if top_retrieval_score < self.retrieval_threshold:
+        low_relevance = top_retrieval_score < self.retrieval_threshold
+        # The reranker can underrate a section that does hold the answer. The LLM has read the
+        # sections and may decline, so its answer goes on to a stricter claim check. The offline
+        # fallback cannot judge relevance, so for it a low score is final.
+        if low_relevance and not grounded_answer.from_llm:
             return GuardedRAGResponse(
                 status=RAGResponseStatus.ABSTAIN,
                 query=query,
@@ -103,7 +108,11 @@ class QualityGuardrail:
         uncited_claims = [c for c in report.claims if c.status == ClaimVerificationStatus.UNCITED]
 
         # If faithfulness is below threshold or high-salience claims fail, abstain safely
-        if report.faithfulness_score < self.faithfulness_threshold or len(unsupported_claims) > 1:
+        if (
+            report.faithfulness_score < self.faithfulness_threshold
+            or len(unsupported_claims) > 1
+            or (low_relevance and not report.is_fully_grounded)
+        ):
             return GuardedRAGResponse(
                 status=RAGResponseStatus.ABSTAIN,
                 query=query,
@@ -124,6 +133,7 @@ class QualityGuardrail:
                 "section": block.section_title or "General",
                 "page": block.page_number,
                 "score": round(block.highest_score, 4),
+                "text": block.parent_text,
             })
 
         # Calculate combined confidence: 50% retrieval confidence + 50% verification faithfulness

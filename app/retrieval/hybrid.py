@@ -16,6 +16,24 @@ from app.retrieval.reranker import CrossEncoderReranker
 
 load_dotenv()
 
+
+def _summarize_hits(hits: List[Dict[str, Any]], *score_keys: str, limit: int = 5) -> Dict[str, Any]:
+    """Compact view of a ranked list, reported as stage detail."""
+    return {
+        "count": len(hits),
+        "hits": [
+            {
+                "chunk_id": h.get("chunk_id"),
+                "section": (h.get("metadata") or {}).get("section_title"),
+                "filename": (h.get("metadata") or {}).get("filename"),
+                "text": (h.get("child_text") or "")[:160],
+                **{k: h.get(k) for k in score_keys},
+            }
+            for h in hits[:limit]
+        ],
+    }
+
+
 class HybridRetriever:
     """
     Unified entry point for enterprise hybrid retrieval with cross-encoder reranking.
@@ -69,32 +87,36 @@ class HybridRetriever:
 
         # 1. Stage 1: Fast Parallel Recall
         if timer:
-            with timer.stage("dense_lookup"):
+            with timer.stage("dense_lookup") as detail:
                 dense_candidates = self.dense_retriever.search(
                     query=query,
                     top_k=self.candidates_fused,
                     tenant_id=tenant_id,
                 )
-            with timer.stage("bm25_lookup"):
+                detail.update(_summarize_hits(dense_candidates, "score"))
+            with timer.stage("bm25_lookup") as detail:
                 sparse_candidates = self.sparse_retriever.search(
                     query=query,
                     top_k=self.candidates_fused,
                     tenant_id=tenant_id,
                 )
-            with timer.stage("rrf_fusion"):
+                detail.update(_summarize_hits(sparse_candidates, "score"))
+            with timer.stage("rrf_fusion") as detail:
                 fused_candidates = self.fusion_engine.fuse(
                     dense_results=dense_candidates,
                     sparse_results=sparse_candidates,
                     top_k=self.candidates_fused,
                 )
+                detail.update(_summarize_hits(fused_candidates, "rrf_score", "dense_rank", "sparse_rank"))
             if not fused_candidates:
                 return []
-            with timer.stage("rerank"):
+            with timer.stage("rerank") as detail:
                 final_results = self.reranker.rerank(
                     query=query,
                     candidates=fused_candidates,
                     top_n=target_k,
                 )
+                detail.update(_summarize_hits(final_results, "rerank_score"))
             return final_results
 
         dense_candidates = self.dense_retriever.search(

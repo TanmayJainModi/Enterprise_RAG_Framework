@@ -25,6 +25,13 @@ class IngestResponse(BaseModel):
     message: str
 
 
+class DocumentInfo(BaseModel):
+    """One document in a workspace, all its versions together."""
+    filename: str
+    version: int = Field(description="Latest version")
+    chunks: int = Field(description="Searchable chunks across all versions")
+
+
 class HealthResponse(BaseModel):
     """Service health probe response."""
     status: str

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Text,
     DateTime,
     ForeignKey,
+    Index,
     JSON,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -17,6 +18,10 @@ from app.database.connection import Base
 
 class Document(Base):
     __tablename__="documents"
+    # Duplicates are judged per tenant: two tenants may hold the same file
+    __table_args__ = (
+        Index("uq_documents_tenant_hash", "tenant_id", "content_hash", unique=True),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -24,7 +29,7 @@ class Document(Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
 
     content_hash: Mapped[str] = mapped_column(
-        String(64), unique=True, index=True, nullable=False
+        String(64), nullable=False
     )
     file_type: Mapped[str] = mapped_column(String(32), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1)

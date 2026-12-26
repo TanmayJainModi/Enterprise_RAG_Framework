@@ -1,331 +1,989 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Enterprise Hybrid RAG Platform</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-    body { font-family: 'Inter', sans-serif; }
-    code, pre { font-family: 'JetBrains Mono', monospace; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enterprise RAG</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%230f6b4d'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Funnel+Display:wght@400;500;600&family=Funnel+Sans:wght@400;500;600&family=Spline+Sans+Mono:wght@400&display=swap">
+<style>
+  :root {
+    --page: #f8fbf9;
+    --ink: #10261f;
+    --soft: #557066;
+    --line: #d5e2db;
+    --edge: #8fa79c;
+    --tint: #e3f0e9;
+    --green: #0f6b4d;
+    --rose: #b0344f;
+    --red: #b3261e;
+    /* on the canvas */
+    --canvas: #10332a;
+    --card: #1a463b;
+    --pale: #e9f6ef;
+    --mist: #a6c6b9;
+    --branch: #3a6759;
+    --mint: #7fe0b8;
+    --apricot: #ffb56e;
+    --pink: #ff94a8;
+    --display: "Funnel Display", system-ui, sans-serif;
+    --sans: "Funnel Sans", system-ui, sans-serif;
+    --mono: "Spline Sans Mono", ui-monospace, monospace;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+    --head: 76px;
+    --gap: 16px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.55 var(--sans); }
+  h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+  h1, h2, h3 { font-family: var(--display); font-weight: 600; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a, .link { color: var(--green); text-underline-offset: 4px; }
+  .link { background: none; border: 0; padding: 0; text-align: left; text-decoration: underline; text-decoration-color: var(--edge); }
+  .link:hover { text-decoration-color: currentColor; }
+  .link:disabled { color: var(--soft); cursor: default; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+  .num { font-family: var(--mono); font-size: 13px; }
+  .soft { color: var(--soft); }
+  .small { font-size: 14px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; min-height: var(--head); padding: 12px 40px; }
+  header h1 { font-size: 21px; letter-spacing: -.02em; }
+  header > a { margin-left: auto; font-size: 15px; }
+  nav { position: relative; display: flex; padding: 4px; border-radius: 99px; background: var(--tint); }
+  nav button { position: relative; background: none; border: 0; border-radius: 99px; padding: 6px 16px; font-size: 15px; color: var(--soft); transition: color .2s; }
+  nav button:hover, nav button[aria-current="page"] { color: var(--ink); }
+  #navLine { position: absolute; left: 0; top: 4px; bottom: 4px; border-radius: 99px; background: #fff; transition: transform .35s var(--ease), width .35s var(--ease); }
+
+  #pipeline { position: relative; --panel: min(600px, 45vw); min-height: calc(100vh - var(--head)); }
+  #work { width: var(--panel); min-height: calc(100vh - var(--head)); padding: 44px 44px 56px 40px; }
+  #backdrop { position: absolute; inset: 0 var(--gap) var(--gap) var(--panel); overflow: clip; border-radius: 28px; background: var(--canvas); }
+  /* Light and a dot grid that follow the pointer across the canvas */
+  #spot { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; pointer-events: none;
+    background: radial-gradient(circle, #6fae97 1.2px, transparent 1.7px) 0 0 / 22px 22px, #1d5244;
+    -webkit-mask: radial-gradient(circle 240px at var(--x, 50%) var(--y, 50%), #000, transparent);
+    mask: radial-gradient(circle 240px at var(--x, 50%) var(--y, 50%), #000, transparent); }
+  #spot.on { opacity: .6; }
+  #graph { position: sticky; top: 0; height: calc(100vh - var(--head) - var(--gap)); min-height: 600px; max-height: 900px; transition: margin-right .35s var(--ease); }
+  .inspecting #graph { margin-right: 352px; }
+  #edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #edges path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 100; }
+  #edges .base { stroke: var(--branch); }
+  #edges .fill { stroke: var(--mint); stroke-dashoffset: 100; opacity: 0; }
+  #edges .fill.on { stroke-dashoffset: 0; opacity: 1; transition: stroke-dashoffset .4s var(--ease); }
+  #edges .fill.abstain { stroke: var(--pink); }
+  #edges .flow { stroke: var(--apricot); stroke-width: 4; stroke-dasharray: 16 84; opacity: 0; }
+  #edges .flow.on { opacity: 1; animation: flow 1.1s linear infinite; }
+  @keyframes flow { from { stroke-dashoffset: 116; } to { stroke-dashoffset: 16; } }
+  /* The tree grows from the top when it first appears */
+  .intro #edges .base { animation: draw .5s var(--ease) both; animation-delay: calc(var(--row) * 60ms); }
+  .intro .node { animation: appear .4s both; animation-delay: calc(var(--row) * 60ms); }
+  @keyframes draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+  @keyframes appear { from { opacity: 0; } }
+
+  .node { position: absolute; display: flex; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mist); transform: translate(-9px, -50%); }
+  .node.left { flex-direction: row-reverse; transform: translate(calc(-100% + 9px), -50%); }
+  .node .dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--canvas); border: 2px solid #6d9a8a; transition: background .2s, border-color .2s, transform .2s var(--ease); }
+  .node:hover .dot { transform: scale(1.25); border-color: var(--pale); }
+  .node .label { white-space: nowrap; text-align: left; line-height: 1.3; padding: 3px 9px; border-radius: 8px; transition: background .2s; }
+  .node.left .label { text-align: right; }
+  .node .ms { display: block; font-family: var(--mono); font-size: 12px; color: var(--mist); }
+  .node .ms:empty { display: none; }
+  .node:hover, .node.running, .node.done, .node.good, .node.abstain, .node.failed { color: var(--pale); }
+  .node[aria-pressed="true"] .label { background: #28594c; color: var(--pale); }
+  .node.running .name { color: var(--apricot); }
+  .node.running .dot { border-color: var(--apricot); background: var(--apricot); animation: pulse 1.2s ease-in-out infinite; }
+  .node.done .dot { background: var(--mint); border-color: var(--mint); }
+  .node.good .dot { background: var(--mint); border-color: var(--mint); box-shadow: 0 0 0 7px rgb(127 224 184 / .22); }
+  .node.abstain .dot { background: var(--pink); border-color: var(--pink); box-shadow: 0 0 0 7px rgb(255 148 168 / .2); }
+  .node.failed .dot { background: #ff6b5e; border-color: #ff6b5e; }
+  .node.done .dot, .node.good .dot, .node.abstain .dot { animation: settle .35s var(--ease); }
+  @keyframes settle { 40% { transform: scale(1.35); } }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 3px rgb(255 181 110 / .25); } 50% { box-shadow: 0 0 0 11px rgb(255 181 110 / .12); } }
+  #backdrop :focus-visible, #inspector :focus-visible { outline-color: var(--apricot); }
+
+  /* Hovering a step opens it up: a card grows out of its dot and plays the work done inside */
+  #graph .node { transition: opacity .25s; }
+  #edges { transition: opacity .25s; }
+  .peeking .node:not([data-open]) { opacity: .3; }
+  .peeking #edges { opacity: .35; }
+  .node[data-open] .dot { transform: scale(1.35); border-color: var(--mint); }
+  #peek { position: absolute; z-index: 1; width: 300px; padding: 18px 18px 16px; border: 1.5px solid #3f7565; border-radius: 22px; background: var(--card); color: var(--pale); pointer-events: none; box-shadow: 0 18px 50px rgb(4 24 18 / .45); animation: unfold .32s var(--ease); }
+  @keyframes unfold { from { opacity: 0; transform: scale(.15); } }
+  #peek > p { font-family: var(--display); font-weight: 600; font-size: 17px; margin-bottom: 12px; }
+  .inside { margin: 0; padding: 0; list-style: none; }
+  .inside li { position: relative; display: grid; grid-template-columns: 54px 1fr; gap: 12px; align-items: center; min-height: 40px; font-size: 14px; line-height: 1.35; color: var(--mist); transition: color .3s; }
+  .inside li + li { margin-top: 12px; }
+  .inside svg { display: block; width: 54px; height: 38px; padding: 4px 3px; border-radius: 10px; background: var(--canvas); fill: var(--mint); opacity: .45; transition: opacity .3s, box-shadow .3s; }
+  .inside svg .line { fill: none; stroke: var(--mint); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; }
+  .inside svg .dim { opacity: .4; }
+  .inside svg * { transform-box: fill-box; transform-origin: var(--from, center); }
+  /* The link to the next inner step fills once this one has played */
+  .inside li:not(:last-child)::before, .inside li:not(:last-child)::after { content: ""; position: absolute; left: 26px; top: calc(50% + 19px); height: calc(100% - 26px); width: 2px; background: var(--branch); }
+  .inside li:not(:last-child)::after { background: var(--mint); transform: scaleY(0); transform-origin: top; }
+  .inside li.past::after { transform: none; transition: transform .3s; }
+  .inside .on, .inside .past { color: var(--pale); }
+  .inside .past svg { opacity: .8; }
+  .inside .on svg { opacity: 1; box-shadow: 0 0 0 2px var(--mint); }
+  .inside .on .move { animation: part .7s var(--ease) var(--d, 0s) both; }
+  .inside .on .line { animation: draw .7s var(--ease) var(--d, 0s) both; }
+  .inside .on .bob { animation: bob .45s ease-in-out var(--d, 0s) infinite alternate; }
+  @keyframes part { from { opacity: var(--o, 1); transform: translate(var(--dx, 0), var(--dy, 0)) scale(var(--sx, 1), var(--sy, 1)); } }
+  @keyframes bob { to { transform: scaleY(.3); } }
+
+  #inspector { position: absolute; z-index: 2; top: 0; bottom: var(--gap); right: var(--gap); width: 352px; pointer-events: none; color: var(--pale); }
+  #inspector > div { position: sticky; top: 0; height: calc(100vh - var(--head) - var(--gap)); min-height: 600px; max-height: 900px; overflow-y: auto; padding: 28px 26px; pointer-events: auto; background: var(--card); border-radius: 28px; scrollbar-color: #4d7d6e transparent; }
+  #inspector:not([hidden]) > div { animation: slide .35s var(--ease); }
+  @keyframes slide { from { opacity: 0; transform: translateX(28px); } }
+  #inspector h2 { font-size: 26px; line-height: 1.2; letter-spacing: -.02em; outline: 0; }
+  #inspector .top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 10px; }
+  #inspector h3 { font-size: 16px; margin: 24px 0 6px; color: var(--mint); }
+  #inspector .link { color: var(--pale); }
+  #inspector .soft, #inspector dt, #inspector li p { color: var(--mist); }
+  #inspector dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 16px; font-size: 14px; }
+  #inspector dd { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; text-align: right; }
+  #inspector ol { padding: 0; list-style: none; font-size: 14px; }
+  #inspector li { padding: 9px 0; border-top: 1px solid #33604f; }
+  #inspector .inside li { padding: 0; border: 0; }
+  #inspector li p { line-height: 1.45; overflow-wrap: anywhere; }
+  #inspector .row { display: flex; justify-content: space-between; gap: 12px; }
+
+  form h2, #how h2 { font-size: clamp(34px, 3.5vw, 50px); font-weight: 500; line-height: 1.06; letter-spacing: -.035em; text-wrap: balance; }
+  form h2 + p, #how h2 + p { margin-top: 16px; font-size: 17px; }
+  form h2 + p { color: var(--soft); max-width: 44ch; }
+  .composer { margin-top: 28px; padding: 6px; border: 1.5px solid var(--edge); border-radius: 20px; background: #fff; transition: border-color .2s, box-shadow .2s; }
+  .composer:focus-within { border-color: var(--green); box-shadow: 0 0 0 4px var(--tint); }
+  .composer label { display: block; padding: 8px 14px 0; font-size: 14px; color: var(--soft); }
+  .composer textarea { display: block; width: 100%; min-height: 76px; padding: 4px 14px; border: 0; outline: 0; background: none; resize: vertical; font-size: 17px; }
+  .composer .bar { display: flex; justify-content: flex-end; }
+  .primary { background: var(--ink); color: #fff; border: 0; border-radius: 14px; padding: 10px 24px; font-weight: 500; transition: background .2s, transform .1s; }
+  .primary:hover { background: var(--green); }
+  .primary:active:not(:disabled) { transform: scale(.97); }
+  .primary:disabled { background: #7b9389; cursor: default; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 16px; }
+  .examples { margin-top: 24px; }
+  .result:not([hidden]) + .examples { margin-top: 36px; }
+  .examples ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin-top: 10px; }
+  .chip { border: 0; border-radius: 14px; padding: 8px 14px; background: var(--tint); text-align: left; transition: background .2s; }
+  .chip:hover { background: #cfe5d9; }
+  details.workspace { margin-top: 30px; font-size: 14px; color: var(--soft); }
+  summary { cursor: pointer; }
+  details.workspace label { display: block; margin: 12px 0 8px; }
+  details.workspace input { width: 100%; padding: 10px 14px; border: 1.5px solid var(--edge); border-radius: 12px; background: #fff; color: var(--ink); }
+
+  #drop { display: block; margin-top: 28px; border: 1.5px dashed var(--edge); border-radius: 20px; padding: 38px 18px; text-align: center; cursor: pointer; background: #fff; overflow-wrap: anywhere; transition: background .2s, border-color .2s; }
+  #drop:hover, #drop.over { border-color: var(--green); background: var(--tint); }
+  #drop:focus-within { outline: 2px solid var(--green); outline-offset: 3px; }
+  #fileName { font-size: 17px; font-weight: 500; }
+  #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
+
+  .result { margin-top: 28px; }
+  .result > * { animation: rise .45s var(--ease) both; }
+  .result > :nth-child(2) { animation-delay: .08s; }
+  .result > :nth-child(3) { animation-delay: .16s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .verdict { font-weight: 600; color: var(--green); }
+  .verdict.abstain { color: var(--rose); }
+  .verdict.failed { color: var(--red); }
+  .answer { font-family: var(--display); font-size: 22px; line-height: 1.42; letter-spacing: -.01em; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cite { border: 0; background: var(--tint); color: var(--green); border-radius: 7px; padding: 0 8px; font: 500 14px/1.6 var(--sans); vertical-align: 2px; }
+  .cite:hover { background: #cfe5d9; }
+  .sources { margin-top: 24px; }
+  .sources h3 { font-size: 17px; margin-bottom: 6px; }
+  .sources details { border-top: 1px solid var(--line); padding: 11px 0; }
+  .sources details p { margin-top: 8px; white-space: pre-wrap; font-size: 15px; overflow-wrap: anywhere; }
+
+  #docs { margin-top: 36px; }
+  #docs h3 { font-size: 19px; }
+  #docs ul { list-style: none; padding: 0; margin-top: 10px; }
+  #docs li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 20px; padding: 11px 0; border-top: 1px solid var(--line); }
+  #docs li > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  #docs .confirm { display: flex; gap: 18px; }
+  #docs .danger { color: var(--red); }
+
+  #how { max-width: 720px; margin: 0 auto; padding: 56px 0 96px; }
+  #how h3 { font-size: 26px; font-weight: 500; letter-spacing: -.02em; margin: 52px 0 12px; }
+  #how p + p { margin-top: 12px; }
+  #how ul { padding-left: 20px; }
+  #how li { margin: 10px 0; }
+  #how li::marker { color: var(--green); }
+  #how table { width: 100%; border-collapse: collapse; }
+  #how td { padding: 12px 24px 12px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  #how td:first-child { white-space: nowrap; font-weight: 600; }
+
+  @media (max-width: 1180px) {
+    .inspecting #graph { margin-right: 0; }
+    #inspector { position: fixed; inset: auto 0 0; width: auto; max-height: 60vh; overflow-y: auto; border-radius: 24px 24px 0 0; background: var(--card); pointer-events: auto; }
+    #inspector > div { position: static; height: auto; min-height: 0; max-height: none; border-radius: 0; padding: 24px; }
+  }
+  @media (max-width: 800px) {
+    header { padding: 16px 20px; }
+    header > a { margin-left: auto; }
+    nav { order: 1; }
+    nav button { padding: 6px 13px; }
+    #work { width: auto; min-height: 0; padding: 20px 20px 32px; }
+    #backdrop { position: relative; inset: auto; margin: 0 10px 10px; }
+    #graph { position: relative; height: 640px; }
+    .node[data-branch] .label { white-space: normal; max-width: 94px; }
+    #how { margin: 0 20px; padding-top: 24px; }
+    #how td { display: block; padding: 12px 0; }
+    #how td + td { border: 0; padding-top: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before { animation: none !important; transition: none !important; }
+    #spot, #edges .flow { display: none; }
+    .node.running .dot { box-shadow: 0 0 0 7px rgb(255 181 110 / .25); }
+  }
+</style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
-  <!-- Top Navigation Bar -->
-  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50 px-6 py-3.5 flex items-center justify-between">
-    <div class="flex items-center gap-3">
-      <div class="h-9 w-9 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/20">
-        <i class="fa-solid fa-brain text-lg"></i>
-      </div>
-      <div>
-        <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
-          Enterprise Hybrid RAG
-          <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            v1.0 Operational
-          </span>
-        </h1>
-        <p class="text-xs text-slate-400">Dense + BM25 Hybrid Fusion • Cross-Encoder Reranking • Claim Verification</p>
-      </div>
-    </div>
-    <div class="flex items-center gap-3">
-      <a href="/docs" target="_blank" class="text-xs font-medium px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center gap-1.5 border border-slate-700">
-        <i class="fa-solid fa-code"></i> Swagger API Docs
-      </a>
-      <a href="/v1/health" target="_blank" class="text-xs font-medium px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center gap-1.5 border border-slate-700">
-        <i class="fa-solid fa-heart-pulse text-emerald-400"></i> Health Probe
-      </a>
-    </div>
-  </header>
+<body>
+<header>
+  <h1>Enterprise RAG</h1>
+  <nav aria-label="Main">
+    <span id="navLine"></span>
+    <button type="button" data-view="ask">Ask</button>
+    <button type="button" data-view="ingest">Add documents</button>
+    <button type="button" data-view="how">How it works</button>
+  </nav>
+  <a href="https://github.com/TanmayJainModi/Enterprise_RAG_Framework">Source code</a>
+</header>
 
-  <!-- Main Content Layout -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <!-- Left Column: Ingestion & Document Manager -->
-    <div class="lg:col-span-4 flex flex-col gap-6">
-      <!-- Ingestion Card -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-            <i class="fa-solid fa-cloud-arrow-up text-indigo-400"></i> Document Ingestion
-          </h2>
-          <span class="text-xs text-slate-500">SHA-256 Deduplicated</span>
-        </div>
-
-        <form id="ingestForm" class="space-y-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Tenant ID</label>
-            <input type="text" id="tenantId" value="enterprise_corp" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-          </div>
-
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Upload Document (.txt, .md, .pdf)</label>
-            <div id="dropZone" class="border-2 border-dashed border-slate-700 hover:border-indigo-500/50 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/50">
-              <i class="fa-solid fa-file-arrow-up text-2xl text-slate-500 mb-2"></i>
-              <p class="text-xs text-slate-300 font-medium">Click to browse or drop file</p>
-              <p id="selectedFileName" class="text-xs text-indigo-400 font-mono mt-1"></p>
-              <input type="file" id="fileInput" class="hidden" accept=".txt,.md,.pdf">
-            </div>
-          </div>
-
-          <button type="submit" id="ingestBtn" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2 rounded-lg text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20">
-            <i class="fa-solid fa-bolt"></i> Ingest & Index Document
-          </button>
-        </form>
-
-        <div id="ingestResult" class="mt-4 hidden p-3 rounded-lg text-xs font-mono bg-slate-950 border border-slate-800 text-slate-300"></div>
-      </div>
-
-      <!-- Quick Benchmark Questions -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-          <i class="fa-solid fa-vial text-amber-400"></i> Golden Benchmark Presets
-        </h2>
-        <div class="space-y-2">
-          <button onclick="setQuery('What aggregate monthly service uptime is guaranteed for the Enterprise Intelligence Platform?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
-            <span class="font-semibold text-indigo-400">[Keyword]</span> Monthly uptime commitment & maintenance
-          </button>
-          <button onclick="setQuery('What is the required engineering response time for Severity 1 incidents?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
-            <span class="font-semibold text-indigo-400">[Keyword]</span> Severity 1 incident response SLA
-          </button>
-          <button onclick="setQuery('What cryptographic standards ensure data protection during network transmission?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
-            <span class="font-semibold text-emerald-400">[Semantic]</span> Encryption & transmission standards
-          </button>
-          <button onclick="setQuery('What is the corporate discount policy for quantum computing hardware modules?')" class="w-full text-left p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 hover:border-slate-700 transition text-xs text-slate-300">
-            <span class="font-semibold text-rose-400">[Abstention Test]</span> Quantum hardware policy (Out of context)
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Right Column: Query Execution & Results -->
-    <div class="lg:col-span-8 flex flex-col gap-6">
-      <!-- Query Box -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-        <form id="askForm" class="flex flex-col gap-3">
-          <label class="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-            <span class="flex items-center gap-2"><i class="fa-solid fa-magnifying-glass text-indigo-400"></i> Ask Platform</span>
-            <span class="text-xs text-slate-500 font-normal">Hybrid RRF + Cross-Encoder Reranking</span>
-          </label>
-          <div class="relative">
-            <textarea id="queryInput" rows="2" placeholder="Ask a question about SLA policies, response times, or compliance..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"></textarea>
-          </div>
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="text-xs text-slate-400">Top-K Chunks:</span>
-              <select id="topK" class="bg-slate-950 border border-slate-700 text-xs rounded px-2 py-1 text-slate-300">
-                <option value="3">3</option>
-                <option value="5" selected>5</option>
-                <option value="10">10</option>
-              </select>
-            </div>
-            <button type="submit" id="askBtn" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-5 py-2 rounded-lg text-sm transition flex items-center gap-2 shadow-lg shadow-indigo-600/20">
-              <i class="fa-solid fa-paper-plane text-xs"></i> Execute Pipeline
-            </button>
+<main>
+  <div id="pipeline">
+    <div id="work">
+      <section id="ask">
+        <form id="askForm">
+          <h2>Ask your documents a question</h2>
+          <p class="soft">Follow it through each step of the pipeline. Hover over a step to look inside it, or select it for the details.</p>
+          <div class="composer">
+            <label for="query">Your question</label>
+            <textarea id="query" required minlength="2" maxlength="1000"></textarea>
+            <div class="bar"><button class="primary" id="askBtn">Ask</button></div>
           </div>
         </form>
-      </div>
-
-      <!-- Result Card -->
-      <div id="resultCard" class="hidden flex flex-col gap-6">
-        <!-- Answer Display -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">
-          <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
-            <div class="flex items-center gap-2.5">
-              <span id="statusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full uppercase tracking-wider"></span>
-              <span id="faithfulnessBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700"></span>
-            </div>
-            <span id="totalLatencyPill" class="text-xs font-mono px-2.5 py-1 rounded bg-slate-950 text-indigo-400 border border-slate-800"></span>
-          </div>
-
-          <div class="prose prose-invert max-w-none">
-            <p id="answerText" class="text-slate-100 text-base leading-relaxed"></p>
-          </div>
-
-          <!-- Abstention or Failure Notice -->
-          <div id="noticeBox" class="hidden mt-4 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-center gap-2.5">
-            <i class="fa-solid fa-triangle-exclamation text-amber-400 text-sm"></i>
-            <span id="noticeText"></span>
-          </div>
+        <div class="result" id="askResult" aria-live="polite" hidden></div>
+        <div class="examples small">
+          <p class="soft">Questions for the sample SLA policy</p>
+          <ul>
+            <li><button type="button" class="chip" data-q="What is the required engineering response time for Severity 1 incidents?">How fast must a Severity 1 incident get a response?</button></li>
+            <li><button type="button" class="chip" data-q="What is this document about?">What is this document about?</button></li>
+            <li><button type="button" class="chip" data-q="What is the corporate discount policy for quantum computing hardware modules?">What is the discount on quantum hardware? <span class="soft">(not in the document)</span></button></li>
+          </ul>
         </div>
+      </section>
 
-        <!-- Latency Telemetry Waterfall -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-            <i class="fa-solid fa-stopwatch text-indigo-400"></i> Microsecond Stage Latency Profiling
-          </h3>
-          <div id="latencyGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono"></div>
+      <section id="ingest" hidden>
+        <form id="ingestForm">
+          <h2>Add a document</h2>
+          <p class="soft">It is split into chunks and indexed twice: by meaning and by keyword.</p>
+          <label id="drop"><input type="file" id="file" accept=".pdf,.md,.txt"><span id="fileName">Choose a file or drop it here</span><br><span class="small soft">PDF, Markdown or text, up to <span id="maxMb">10</span> MB</span></label>
+          <div class="actions">
+            <button class="primary" id="ingestBtn">Add document</button>
+            <button type="button" class="link" id="sampleBtn">Add the sample SLA policy</button>
+          </div>
+        </form>
+        <div class="result" id="ingestResult" aria-live="polite" hidden></div>
+        <div id="docs">
+          <h3>Documents in this workspace</h3>
+          <p class="small soft" id="docsNote" role="status"></p>
+          <ul id="docList"></ul>
         </div>
+      </section>
 
-        <!-- Citations Inspector -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-            <i class="fa-solid fa-quote-left text-indigo-400"></i> Verified Citations & Parent Contexts
-          </h3>
-          <div id="citationsList" class="space-y-3"></div>
-        </div>
-      </div>
+      <details class="workspace">
+        <summary>Workspace: <span id="tenantName">enterprise_corp</span></summary>
+        <label for="tenant">Questions only search documents added to the same workspace.</label>
+        <input type="text" id="tenant" value="enterprise_corp" maxlength="64">
+      </details>
     </div>
-  </main>
 
-  <script>
-    const fileInput = document.getElementById('fileInput');
-    const dropZone = document.getElementById('dropZone');
-    const selectedFileName = document.getElementById('selectedFileName');
+    <div id="backdrop"><div id="spot"></div><div id="graph" role="group" aria-label="Pipeline steps"><svg id="edges" aria-hidden="true"></svg></div></div>
+    <aside id="inspector" aria-label="Step details" hidden><div></div></aside>
+  </div>
 
-    dropZone.addEventListener('click', () => fileInput.click());
-    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('border-indigo-500'); });
-    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-indigo-500'));
-    dropZone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dropZone.classList.remove('border-indigo-500');
-      if (e.dataTransfer.files.length) {
-        fileInput.files = e.dataTransfer.files;
-        selectedFileName.textContent = e.dataTransfer.files[0].name;
-      }
-    });
-    fileInput.addEventListener('change', () => {
-      if (fileInput.files.length) selectedFileName.textContent = fileInput.files[0].name;
-    });
+  <article id="how" hidden>
+    <h2>How it works</h2>
+    <p>This project answers questions from a set of documents and cites where each answer came from. When the documents don't support an answer, it says so.</p>
 
-    function setQuery(text) {
-      document.getElementById('queryInput').value = text;
-      document.getElementById('queryInput').focus();
+    <h3>Why each choice was made</h3>
+    <ul>
+      <li><strong>Two searches.</strong> Embeddings find passages with a similar meaning. BM25 finds exact terms such as error codes. Each covers what the other misses.</li>
+      <li><strong>Rank fusion.</strong> Similarity and BM25 scores use different scales, so the lists are merged by rank position.</li>
+      <li><strong>Reranking.</strong> A slower, more accurate model reads the question and each candidate passage together, and only has to do it for a short list.</li>
+      <li><strong>Small chunks, large context.</strong> Search runs on short chunks for precision. The answer is written from the full section around them.</li>
+      <li><strong>Document summaries.</strong> Each document gets a searchable summary, so questions about the whole document have something to match.</li>
+      <li><strong>Refusing to answer.</strong> Unsupported claims end in a refusal. When search confidence is low, the language model may still answer, but every claim must be supported. Without a language model, low confidence is always a refusal.</li>
+    </ul>
+
+    <h3>What it is built with</h3>
+    <table><tbody>
+      <tr><td>API</td><td>FastAPI, with progress streamed to this page as each step runs</td></tr>
+      <tr><td>Vector search</td><td>Qdrant, with <span data-cfg="embedding_model"></span> embeddings</td></tr>
+      <tr><td>Keyword search</td><td>BM25 (rank-bm25), held in memory and saved to disk</td></tr>
+      <tr><td>Reranker</td><td><span data-cfg="reranker_model"></span> cross-encoder</td></tr>
+      <tr><td>Answers</td><td><span id="llmText"></span></td></tr>
+      <tr><td>Records</td><td>PostgreSQL, for documents, versions and chunks</td></tr>
+    </tbody></table>
+
+    <h3>How it is evaluated</h3>
+    <p>Retrieval is scored with Hit@K, MRR and nDCG for four setups: embeddings only, BM25 only, both fused, and fused with reranking. Answers are scored on supported claims and on correct refusals.</p>
+    <p>The test set has 12 questions about one short document, and every setup scores close to perfect on it. That shows the pipeline works. It is too easy to show which setup is better.</p>
+
+    <h3>Known limitations</h3>
+    <ul>
+      <li>Claims are checked by word and number overlap, so a wrong detail inside an otherwise matching sentence can pass.</li>
+      <li>When a document is updated, some chunks from its older version can stay searchable. Removing the document clears every version.</li>
+      <li>Each question stands alone. There is no conversation memory.</li>
+      <li>Workspaces separate documents, but there are no logins, so they are not a security boundary. Anyone who can open this page can add and remove documents.</li>
+    </ul>
+  </article>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+let cfg = {};
+const short = model => (model || '').split('/').pop();
+const ms = v => v < 1 ? '<1 ms' : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`;
+
+/* Each step: position in the tree, which steps lead into it, and what the inspector says. */
+const GRAPHS = {
+  ask: {
+    query: { name: 'Question', x: .5, row: 0, from: [], what: 'Your question enters the pipeline exactly as typed.' },
+    dense_lookup: { name: 'Vector search', x: .3, row: 1, side: 'left', from: ['query'],
+      what: 'Turns the question into an embedding and finds the chunks closest to it in Qdrant.',
+      why: 'It matches meaning, so "protected" can find a passage that says "encrypted".',
+      set: () => ({ Model: short(cfg.embedding_model), Dimensions: cfg.vector_dim, Similarity: 'cosine', Keeps: `top ${cfg.candidates}` }) },
+    bm25_lookup: { name: 'Keyword search', x: .7, row: 1, from: ['query'],
+      what: 'Scores every chunk by the words it shares with the question. Rare words count for more.',
+      why: 'It catches exact terms, such as error codes and policy names, that embeddings tend to blur.',
+      set: () => ({ Algorithm: 'BM25 Okapi', Keeps: `top ${cfg.candidates}` }) },
+    rrf_fusion: { name: 'Rank fusion', x: .5, row: 2, from: ['dense_lookup', 'bm25_lookup'],
+      what: 'Merges both result lists with Reciprocal Rank Fusion.',
+      why: 'The two searches score on different scales. Fusion uses only the position in each list, so the scores never need to be comparable.',
+      set: () => ({ k: cfg.rrf_k, 'Vector weight': cfg.rrf_dense_weight, 'Keyword weight': cfg.rrf_sparse_weight }) },
+    rerank: { name: 'Rerank', x: .5, row: 3, from: ['rrf_fusion'],
+      what: 'A cross-encoder reads the question together with each candidate and scores how relevant it is.',
+      why: 'It is more accurate than either search but slower, so it only runs on the merged shortlist.',
+      set: () => ({ Model: short(cfg.reranker_model), 'Confident from': cfg.relevance_threshold }) },
+    context_expansion: { name: 'Expand context', x: .5, row: 4, from: ['rerank'],
+      what: 'Swaps each small chunk for the full section it came from and removes repeats.',
+      why: 'Small chunks search precisely, but an answer often needs the sentences around them.',
+      set: () => ({ 'Chunk size': `${cfg.child_words} words`, 'Section size': `up to ${cfg.parent_max_words} words` }) },
+    generation: { name: 'Write answer', x: .5, row: 5, from: ['context_expansion'],
+      what: 'Writes an answer from the numbered sections only, citing one for every claim.',
+      why: 'Citations make each statement traceable, which the next step relies on.',
+      set: () => ({ Model: cfg.llm_model || 'none, extracts a sentence' }) },
+    verification: { name: 'Verify claims', x: .5, row: 6, from: ['generation'],
+      what: 'Checks search confidence, then compares each sentence with the section it cites.',
+      why: 'An unsupported answer is worse than no answer. When search confidence is low, a language model\'s answer is kept only if every claim is supported. Without a model, low confidence means no answer.',
+      set: () => ({ 'Confident from': cfg.relevance_threshold, 'Minimum supported claims': `${cfg.faithfulness_threshold * 100}%` }) },
+    answer: { name: 'Answer', x: .3, row: 7, side: 'left', from: ['verification'], what: 'The claims were checked against their sources, so the answer is shown with its citations.' },
+    abstain: { name: 'No answer', x: .7, row: 7, from: ['verification'], what: 'The evidence was too weak, so the system declines to answer.' },
+  },
+  ingest: {
+    upload: { name: 'Upload', x: .5, row: 0, from: [], what: 'The file is saved to a temporary folder, which is deleted afterwards.', set: () => ({ 'Size limit': `${cfg.max_upload_mb} MB` }) },
+    hash: { name: 'Fingerprint', x: .5, row: 1, from: ['upload'],
+      what: 'Computes a SHA-256 hash of the file.', why: 'The same content always gives the same hash, whatever the file is called.' },
+    duplicate_check: { name: 'Duplicate check', x: .5, row: 2, from: ['hash'],
+      what: 'Looks for the hash, then the filename, in PostgreSQL.',
+      why: 'Known content is skipped, unless its summary is missing. A known filename with new content becomes the next version.' },
+    skipped: { name: 'Skipped', x: .76, row: 3, from: ['duplicate_check'], what: 'This workspace already has this exact content, so nothing was indexed.' },
+    parse: { name: 'Parse', x: .5, row: 3, side: 'left', from: ['duplicate_check'],
+      what: 'Extracts text and splits it into sections: headings in Markdown, pages in PDF, paragraphs in text files.' },
+    summarize: { name: 'Summarize', x: .5, row: 4, from: ['parse'],
+      what: 'Writes a short summary of the whole document and indexes it as one extra chunk.',
+      why: 'Search only sees small pieces, so "What is this document about?" would match none of them.',
+      set: () => ({ Written: cfg.llm_model ? `by ${cfg.llm_model}` : 'from title and headings' }) },
+    chunk: { name: 'Chunk', x: .5, row: 5, from: ['summarize'],
+      what: 'Cuts each section into small overlapping chunks, each linked to its full section.',
+      why: 'The small chunk is what gets searched. The full section is what the answer is written from.',
+      set: () => ({ 'Chunk size': `${cfg.child_words} words`, Overlap: `${cfg.child_overlap_words} words` }) },
+    dense_index: { name: 'Vector index', x: .3, row: 6, side: 'left', from: ['chunk'],
+      what: 'Turns each chunk into an embedding and stores it in Qdrant.', why: 'This is what makes search by meaning possible.',
+      set: () => ({ Model: short(cfg.embedding_model), Dimensions: cfg.vector_dim }) },
+    bm25_index: { name: 'Keyword index', x: .7, row: 6, from: ['chunk'],
+      what: 'Splits each chunk into words and rebuilds the BM25 index.', why: 'This is what makes exact-term search possible.' },
+    persist: { name: 'Save record', x: .5, row: 7, from: ['dense_index', 'bm25_index'],
+      what: 'Stores the document, its version and its chunks in PostgreSQL.', why: 'The duplicate check reads these records next time.' },
+  },
+};
+
+/* What happens inside each step, in order: [picture, text] */
+const INSIDE = {
+  query: () => [['write', 'Read the question, up to 1,000 characters'], ['link', 'Limit the search to this workspace'], ['fork', 'Hand it to both searches']],
+  dense_lookup: () => [['vector', `Turn the question into ${cfg.vector_dim} numbers`], ['scan', 'Compare them with every chunk in the workspace'], ['top', `Keep the ${cfg.candidates} closest`]],
+  bm25_lookup: () => [['split', 'Break the question into words'], ['score', 'Score chunks by shared words, rare ones counting more'], ['top', `Keep the ${cfg.candidates} best`]],
+  rrf_fusion: () => [['sort', 'Note each chunk\u2019s place in both lists'], ['score', `Turn each place into points: weight \u00f7 (${cfg.rrf_k} + place)`], ['merge', 'Add the points for chunks found twice'], ['top', `Keep the top ${cfg.candidates}`]],
+  rerank: () => [['pair', 'Pair the question with each chunk'], ['scan', 'Read both together with the cross-encoder'], ['score', 'Score how relevant each one is'], ['sort', 'Reorder them and keep the best 5']],
+  context_expansion: () => [['merge', 'Group chunks from the same section'], ['grow', 'Swap each chunk for its full section'], ['write', 'Number the sections, up to 3,500 words']],
+  generation: () => cfg.llm_model
+    ? [['pair', 'Put the numbered sections and the question in a prompt'], ['write', `${cfg.llm_model} writes the answer`], ['link', 'Match each citation to its section']]
+    : [['score', `Stop if the top section scores below ${cfg.relevance_threshold}`], ['split', 'Split that section into sentences'], ['scan', 'Find the one sharing most words with the question'], ['link', 'Add its citation']],
+  verification: () => [['score', `Check search confidence against ${cfg.relevance_threshold}`], ['split', 'Split the answer into claims'], ['pair', 'Compare words and numbers with the cited section'], ['check', 'Decide whether to show it']],
+  answer: () => [['link', 'Attach the text of each cited section'], ['write', 'Show the answer with its sources']],
+  abstain: () => [['stop', 'Hold back the unsupported answer'], ['write', 'Say there is not enough evidence']],
+  upload: () => [['check', 'Check the file type'], ['score', `Copy it, stopping at ${cfg.max_upload_mb} MB`], ['store', 'Keep it in a temporary folder']],
+  hash: () => [['split', 'Read the file in 64 KB blocks'], ['vector', 'Feed every block into SHA-256'], ['write', 'Get a 64-character fingerprint']],
+  duplicate_check: () => [['scan', 'Look for the same fingerprint in this workspace'], ['scan', 'If there is none, look for the same filename'], ['fork', 'Choose: new, next version, or skip']],
+  skipped: () => [['stop', 'Stop before anything is indexed'], ['check', 'Delete the temporary copy']],
+  parse: () => [['grow', 'Open the file and extract its text'], ['split', 'Split at headings, pages or paragraphs'], ['write', 'Title each section']],
+  summarize: () => cfg.llm_model
+    ? [['top', 'Shorten long documents evenly'], ['write', `${cfg.llm_model} writes a summary`], ['store', 'Save it as one extra chunk']]
+    : [['scan', 'Find the title'], ['top', 'Collect the section headings'], ['write', 'Join them into a summary'], ['store', 'Save it as one extra chunk']],
+  chunk: () => [['split', 'Split each section into sentences'], ['grow', `Gather them until there are ${cfg.child_words} words`], ['overlap', `Repeat the last ${cfg.child_overlap_words} words in the next chunk`], ['link', 'Link each chunk to its section']],
+  dense_index: () => [['vector', `Turn each chunk into ${cfg.vector_dim} numbers`], ['pair', 'Attach its text and workspace'], ['store', 'Store it in Qdrant']],
+  bm25_index: () => [['split', 'Break each chunk into words'], ['score', 'Count how rare each word is'], ['store', 'Save the index to disk']],
+  persist: () => [['write', 'Record the document and its version'], ['store', 'Add a row for every chunk'], ['check', 'Save it all at once, or not at all']],
+};
+
+/* Small pictures on a 48 x 30 grid. Each part starts from an offset and settles into place. */
+const box = (x, y, w, h, vars = '', cls = 'move') => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" style="${vars}"/>`;
+const line = (d, delay = 0) => `<path class="line" pathLength="100" d="${d}" style="--d:${delay}s"/>`;
+const dot = (x, y, vars = '', cls = 'move') => `<circle class="${cls}" cx="${x}" cy="${y}" r="3.5" style="${vars}"/>`;
+const PICTURES = {
+  split: box(3, 10, 11, 10, '--dx:7px') + box(18.5, 10, 11, 10) + box(34, 10, 11, 10, '--dx:-7px'),
+  vector: [14, 22, 9, 18, 24, 12, 20].map((h, i) => box(4 + i * 6, 15 - h / 2, 4, h, `--d:-${i * .17}s`, 'bob')).join(''),
+  scan: [[8, 9], [19, 20], [30, 8], [41, 19]].map(([x, y]) => dot(x, y, '', 'dim')).join('') + '<circle class="line move" cx="30" cy="8" r="6.5" style="--dx:-22px;--dy:4px;stroke-dasharray:none;animation-name:part"/>',
+  top: box(6, 3, 36, 5) + box(6, 11, 36, 5) + box(6, 19, 36, 3, '--dy:0px;--o:1', 'move dim') + box(6, 25, 36, 3, '--dy:0px;--o:1', 'move dim'),
+  sort: box(6, 3, 36, 6, '--dy:18px') + box(6, 12, 26, 6, '--dy:-9px') + box(6, 21, 15, 6, '--dy:-9px'),
+  merge: dot(24, 15, '--dx:-18px;--dy:-8px') + dot(24, 15, '--dx:-18px;--dy:8px') + line('M30,15 H42', .45),
+  fork: line('M5,15 H16 C26,15 24,6 36,6') + line('M5,15 H16 C26,15 24,24 36,24') + dot(40, 6, '--sx:0;--sy:0;--d:.4s') + dot(40, 24, '--sx:0;--sy:0;--d:.4s'),
+  pair: box(5, 6, 17, 18, '--dx:-9px;--o:0') + box(26, 6, 17, 18, '--dx:9px;--o:0'),
+  score: box(4, 11, 40, 8, '', 'dim') + box(4, 11, 29, 8, '--sx:0;--from:left'),
+  grow: box(5, 3, 38, 24, '--sx:.25;--sy:.3'),
+  write: line('M5,7 H43') + line('M5,15 H43', .2) + line('M5,23 H28', .4),
+  link: dot(8, 15) + line('M12,15 H26', .1) + box(28, 5, 16, 20, '--sx:0;--sy:0;--d:.35s'),
+  check: line('M13,16 L21,24 L36,7'),
+  stop: line('M15,6 L33,24') + line('M33,6 L15,24', .2),
+  store: box(9, 23, 30, 5, '', 'dim') + box(9, 15, 30, 5, '', 'dim') + box(9, 7, 30, 5, '--dy:-12px;--o:0'),
+  overlap: box(3, 5, 27, 8) + box(18, 17, 27, 8, '--dx:12px;--o:0') + line('M18,1.5 V28.5', .3) + line('M30,1.5 V28.5', .3),
+};
+
+/* The inner steps as a list that plays itself in a loop for as long as it is on the page */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function insideList(id) {
+  const ol = el('ol', 'inside');
+  for (const [picture, text] of INSIDE[id]()) {
+    const li = el('li');
+    li.innerHTML = `<svg viewBox="0 0 48 30" aria-hidden="true">${PICTURES[picture]}</svg>`;
+    li.append(el('span', '', text));
+    ol.append(li);
+  }
+  const items = [...ol.children];
+  if (calm.matches) { items.forEach(li => li.classList.add('past')); return ol; }
+  let at = 0;
+  const play = () => {
+    items.forEach((li, i) => { li.classList.toggle('past', i < at); li.classList.toggle('on', i === at); });
+    at = (at + 1) % (items.length + 1);   // one extra beat with every step lit
+  };
+  play();
+  const timer = setInterval(() => ol.isConnected ? play() : clearInterval(timer), 1150);
+  return ol;
+}
+
+let peekTimer;
+function peek(node) {
+  unpeek();
+  peekTimer = setTimeout(() => {
+    if (!node.isConnected) return;
+    const id = node.dataset.id, graph = $('graph'), step = GRAPHS[graphView()][id];
+    const card = el('div');
+    card.id = 'peek';
+    card.setAttribute('role', 'tooltip');
+    card.append(el('p', '', `Inside: ${step.name}`), insideList(id));
+    graph.append(card);
+    graph.classList.add('peeking');
+    node.dataset.open = '';
+    node.setAttribute('aria-describedby', 'peek');
+
+    // Beside the dot, opposite its label. Where that is too narrow, above or below it.
+    const x = parseFloat(node.style.left), y = parseFloat(node.style.top), edge = 12, gap = 26;
+    const W = graph.clientWidth, H = graph.clientHeight;
+    const w = Math.min(card.offsetWidth, W - 2 * edge), h = card.offsetHeight;
+    const right = step.side === 'left', fits = (right ? W - x : x) >= w + gap + edge;
+    const clamp = (v, max) => Math.max(edge, Math.min(v, max - edge));
+    const left = clamp(fits ? (right ? x + gap : x - gap - w) : x - w / 2, W - w);
+    const top = clamp(fits ? y - h / 2 : y < H / 2 ? y + gap : y - gap - h, H - h);
+    Object.assign(card.style, { width: `${w}px`, left: `${left}px`, top: `${top}px`, transformOrigin: `${x - left}px ${y - top}px` });
+  }, 110);   // so sweeping across the graph does not flash every card
+}
+function unpeek() {
+  clearTimeout(peekTimer);
+  $('peek')?.remove();
+  $('graph').classList.remove('peeking');
+  const open = $('graph').querySelector('[data-open]');
+  if (open) { delete open.dataset.open; open.removeAttribute('aria-describedby'); }
+}
+
+const runs = { ask: {}, ingest: {} };   // step -> { state, ms, detail }
+let view = 'ask', selected = null;
+
+/* ---------- Graph ---------- */
+const graphView = () => view === 'ingest' ? 'ingest' : 'ask';
+
+let introTimer;
+function buildGraph() {
+  const graph = $('graph');
+  unpeek();
+  graph.querySelectorAll('.node').forEach(n => n.remove());
+  for (const [id, step] of Object.entries(GRAPHS[graphView()])) {
+    const node = el('button', 'node');
+    node.type = 'button';
+    node.dataset.id = id;
+    const label = el('span', 'label');
+    label.append(el('span', 'name', step.name), el('span', 'ms'));
+    node.append(el('span', 'dot'), label);
+    node.onclick = () => { unpeek(); inspect(selected === id ? null : id, true); };
+    node.onpointerenter = e => { if (e.pointerType === 'mouse') peek(node); };
+    node.onpointerleave = unpeek;
+    node.onfocus = () => { if (node.matches(':focus-visible')) peek(node); };
+    node.onblur = unpeek;
+    node.style.setProperty('--row', step.row);
+    if (step.x !== .5) node.dataset.branch = '';
+    graph.append(node);
+  }
+  // Each link has a faint base line, a coloured line once reached, and a moving light while its step runs
+  const kinds = ['base', 'fill', 'flow'];
+  $('edges').replaceChildren(...kinds.flatMap(kind => Object.entries(GRAPHS[graphView()]).flatMap(([id, step]) => step.from.map(from => {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('pathLength', 100);
+    path.style.setProperty('--row', step.row - 1);
+    Object.assign(path.dataset, { kind, from, to: id });
+    path.setAttribute('class', kind);
+    return path;
+  }))));
+  graph.classList.add('intro');
+  clearTimeout(introTimer);
+  introTimer = setTimeout(() => graph.classList.remove('intro'), 1000);
+  layout();
+  paint();
+}
+
+function layout() {
+  const graph = $('graph'), steps = GRAPHS[graphView()];
+  const w = graph.clientWidth, h = graph.clientHeight;
+  if (!w) return;
+  const rows = Math.max(...Object.values(steps).map(s => s.row));
+  const pos = s => [s.x * w, 44 + s.row * (h - 100) / rows];
+  graph.querySelectorAll('.node').forEach(n => {
+    const [x, y] = pos(steps[n.dataset.id]);
+    n.style.left = `${x}px`; n.style.top = `${y}px`;
+  });
+  $('edges').querySelectorAll('path').forEach(path => {
+    const [x1, y1] = pos(steps[path.dataset.from]), [x2, y2] = pos(steps[path.dataset.to]), mid = (y1 + y2) / 2;
+    path.setAttribute('d', `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`);
+  });
+}
+
+function paint() {
+  const g = graphView(), run = runs[g];
+  $('graph').querySelectorAll('.node').forEach(n => {
+    const id = n.dataset.id, step = GRAPHS[g][id], r = run[id] || {};
+    n.className = `node ${step.side || ''} ${r.state || ''}`;
+    n.setAttribute('aria-pressed', selected === id);
+    n.querySelector('.ms').textContent = r.state === 'running' ? (r.note || elapsed(r)) : r.state === 'failed' ? 'failed' : r.ms != null ? ms(r.ms) : '';
+  });
+  $('edges').querySelectorAll('path').forEach(({ dataset, classList }) => {
+    const state = run[dataset.to]?.state;
+    if (dataset.kind === 'fill') {
+      classList.toggle('on', !!state && state !== 'running');
+      classList.toggle('good', state === 'good');
+      classList.toggle('abstain', state === 'abstain');
     }
+    if (dataset.kind === 'flow') classList.toggle('on', state === 'running');
+  });
+}
 
-    // Ingest Handler
-    document.getElementById('ingestForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('ingestBtn');
-      const resultBox = document.getElementById('ingestResult');
-      if (!fileInput.files.length) {
-        alert('Please select a file to ingest.');
-        return;
-      }
-      btn.disabled = true;
-      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Ingesting...';
-      const formData = new FormData();
-      formData.append('file', fileInput.files[0]);
-      formData.append('tenant_id', document.getElementById('tenantId').value);
+/* Live timer on the running step; replaced by the server's own timing when the step ends */
+const elapsed = r => `${((performance.now() - r.since) / 1000).toFixed(1)} s`;
+setInterval(() => {
+  for (const [id, r] of Object.entries(runs[graphView()])) {
+    if (r.state !== 'running' || r.note) continue;
+    const label = document.querySelector(`.node[data-id="${id}"] .ms`);
+    if (label) label.textContent = elapsed(r);
+  }
+}, 100);
 
-      try {
-        const res = await fetch('/v1/ingest', { method: 'POST', body: formData });
-        const data = await res.json();
-        resultBox.classList.remove('hidden');
-        resultBox.innerHTML = `<strong>Status:</strong> ${data.status.toUpperCase()}<br><strong>Document ID:</strong> ${data.document_id}<br><strong>Chunks Created:</strong> ${data.total_chunks_created}<br><strong>SHA-256:</strong> ${data.sha256_hash.substring(0, 16)}...`;
-      } catch (err) {
-        resultBox.classList.remove('hidden');
-        resultBox.innerHTML = `<span class="text-rose-400">Error: ${err.message}</span>`;
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-bolt"></i> Ingest & Index Document';
-      }
-    });
+/* ---------- Inspector ---------- */
+function inspect(id, focus) {
+  selected = id;
+  $('inspector').hidden = !id;
+  $('pipeline').classList.toggle('inspecting', !!id);
+  if (id) renderInspector(focus);
+  paint();
+}
 
-    // Ask Handler
-    document.getElementById('askForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const query = document.getElementById('queryInput').value.trim();
-      if (!query) return;
+function renderInspector(focus) {
+  const g = graphView(), step = GRAPHS[g][selected], run = runs[g][selected] || {};
+  const box = $('inspector').firstElementChild;
+  const top = el('div', 'top'), title = el('h2', '', step.name), close = el('button', 'link small', 'Close');
+  title.tabIndex = -1;
+  close.type = 'button';
+  close.onclick = () => { const id = selected; inspect(null); document.querySelector(`[data-id="${id}"]`)?.focus(); };
+  top.append(title, close);
+  box.replaceChildren(top, el('p', '', step.what));
+  // Touch screens cannot hover, so the inner steps play here instead
+  if (matchMedia('(hover: none)').matches) box.append(el('h3', '', 'Inside'), insideList(selected));
+  if (step.why) box.append(el('h3', '', 'Why'), el('p', '', step.why));
+  if (step.set) box.append(el('h3', '', 'Settings'), facts(step.set()));
+  const out = run.detail && stepOutput(selected, run.detail);
+  if (out?.length) box.append(el('h3', '', g === 'ask' ? 'For this question' : 'For this document'), ...out);
+  if (focus) title.focus();
+}
 
-      const btn = document.getElementById('askBtn');
-      const resultCard = document.getElementById('resultCard');
-      btn.disabled = true;
-      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processing...';
+function facts(obj) {
+  const dl = el('dl');
+  for (const [k, v] of Object.entries(obj)) dl.append(el('dt', '', k), el('dd', '', v));
+  return dl;
+}
 
-      try {
-        const res = await fetch('/v1/ask', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: query,
-            tenant_id: document.getElementById('tenantId').value || 'enterprise_corp',
-            top_k: parseInt(document.getElementById('topK').value)
-          })
-        });
-        const data = await res.json();
-        renderResult(data);
-        resultCard.classList.remove('hidden');
-      } catch (err) {
-        alert('Error querying platform: ' + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-paper-plane text-xs"></i> Execute Pipeline';
-      }
-    });
+function list(items) {
+  const ol = el('ol');
+  for (const { name, value, text } of items) {
+    const li = el('li'), row = el('div', 'row');
+    row.append(el('span', '', name), el('span', 'num', value));
+    li.append(row);
+    if (text) li.append(el('p', '', text));
+    ol.append(li);
+  }
+  return ol;
+}
 
-    function renderResult(data) {
-      const statusBadge = document.getElementById('statusBadge');
-      const faithfulnessBadge = document.getElementById('faithfulnessBadge');
-      const totalLatencyPill = document.getElementById('totalLatencyPill');
-      const answerText = document.getElementById('answerText');
-      const noticeBox = document.getElementById('noticeBox');
-      const noticeText = document.getElementById('noticeText');
+function stepOutput(id, d) {
+  if (d.hits) {
+    if (!d.count) return [el('p', 'small', 'No matching chunks.')];
+    const value = h => id === 'rrf_fusion' ? h.rrf_score.toFixed(4) : (h.rerank_score ?? h.score).toFixed(id === 'bm25_lookup' ? 1 : 3);
+    const ranks = h => `Vector rank ${h.dense_rank ?? 'none'}, keyword rank ${h.sparse_rank ?? 'none'}`;
+    return [
+      el('p', 'small soft', `${d.count} ${d.count === 1 ? 'chunk' : 'chunks'}${d.count > d.hits.length ? `, top ${d.hits.length} shown` : ''}`),
+      list(d.hits.map(h => ({ name: h.section || h.filename || h.chunk_id, value: value(h), text: id === 'rrf_fusion' ? ranks(h) : h.text }))),
+    ];
+  }
+  const verdicts = { SUPPORTED: 'supported', UNSUPPORTED: 'not supported', UNCITED: 'no citation' };
+  switch (id) {
+    case 'context_expansion': return [el('p', 'small soft', `${d.blocks.length} sections, ${d.words} words`), list(d.blocks.map(b => ({ name: b.section || b.filename, value: `[${b.citation_id}]` })))];
+    case 'generation': return [d.model ? facts({ Model: d.model, Tokens: d.tokens }) : el('p', 'small', 'No language model was used. The closest matching sentence was copied from the top section, if it was relevant enough.')];
+    case 'verification': return [...(d.low_relevance && d.status === 'SUCCESS' ? [el('p', 'small', 'Search confidence was low, so every claim had to be supported. They all were.')] : []), ...(d.reason ? [el('p', 'small', d.reason)] : []), ...(d.claims.length ? [list(d.claims.map(c => ({ name: verdicts[c.status], value: c.score.toFixed(2), text: c.text })))] : [])];
+    case 'hash': return [facts({ 'SHA-256': d.sha256 })];
+    case 'duplicate_check': return [el('p', 'small', { SKIP: d.summary_only ? 'Already indexed, but its summary was missing or can be improved.' : 'Already indexed.', UPDATE: `Known filename with new content, saved as version ${d.version}.`, INDEX_NEW: 'New document.' }[d.action])];
+    case 'parse': return [el('p', 'small soft', `${d.count} sections`), list(d.sections.map(s => ({ name: s, value: '' })))];
+    case 'summarize': return [el('p', 'small', d.text), el('p', 'small soft', d.kind === 'llm' ? 'Written by the language model.' : 'Built from the title and headings.')];
+    case 'chunk': return [facts({ Sections: d.parents, Chunks: d.children })];
+    case 'dense_index': case 'bm25_index': return [facts({ 'Chunks added': d.count })];
+    case 'persist': return [facts({ 'Rows written': d.rows })];
+  }
+}
 
-      // Status Badge
-      if (data.status === 'SUCCESS') {
-        statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-        statusBadge.textContent = 'GROUNDED SUCCESS';
-        noticeBox.classList.add('hidden');
-      } else {
-        statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20';
-        statusBadge.textContent = 'CALIBRATED ABSTENTION';
-        noticeBox.classList.remove('hidden');
-        noticeText.textContent = data.reason || 'Sufficient evidence not found in indexed documents.';
-      }
+/* ---------- Running a pipeline ---------- */
+const sleep = t => new Promise(r => setTimeout(r, t));
 
-      // Faithfulness
-      const faith = data.verification_report?.faithfulness_score != null ? Math.round(data.verification_report.faithfulness_score * 100) : 0;
-      faithfulnessBadge.textContent = `Faithfulness: ${faith}%`;
-
-      // Answer format with citation highlights
-      let formattedAnswer = data.answer.replace(/\[(\d+)\]/g, '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">[$1]</span>');
-      answerText.innerHTML = formattedAnswer;
-
-      // Latency Waterfall
-      const latency = data.latency_ms || {};
-      totalLatencyPill.textContent = `${latency.total_ms?.toFixed(1) || 0} ms Total`;
-
-      const latencyGrid = document.getElementById('latencyGrid');
-      latencyGrid.innerHTML = `
-        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
-          <div class="text-slate-500 text-[10px]">DENSE (QDRANT)</div>
-          <div class="text-slate-200 font-semibold">${latency.dense_lookup_ms?.toFixed(2) || 0} ms</div>
-        </div>
-        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
-          <div class="text-slate-500 text-[10px]">SPARSE (BM25)</div>
-          <div class="text-slate-200 font-semibold">${latency.bm25_lookup_ms?.toFixed(2) || 0} ms</div>
-        </div>
-        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
-          <div class="text-slate-500 text-[10px]">RERANKER (BGE)</div>
-          <div class="text-indigo-400 font-semibold">${latency.rerank_ms?.toFixed(2) || 0} ms</div>
-        </div>
-        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
-          <div class="text-slate-500 text-[10px]">VERIFICATION</div>
-          <div class="text-emerald-400 font-semibold">${latency.verification_ms?.toFixed(2) || 0} ms</div>
-        </div>
-      `;
-
-      // Citations List
-      const citationsList = document.getElementById('citationsList');
-      citationsList.innerHTML = '';
-      if (!data.citations || data.citations.length === 0) {
-        citationsList.innerHTML = '<p class="text-xs text-slate-500 italic">No citations attached to this response.</p>';
-      } else {
-        data.citations.forEach(c => {
-          const div = document.createElement('div');
-          div.className = 'bg-slate-950 border border-slate-800/80 rounded-lg p-3 text-xs';
-          div.innerHTML = `
-            <div class="flex items-center justify-between mb-1.5">
-              <span class="font-semibold text-indigo-400">[${c.citation_id}] ${c.section_title || 'Section'}</span>
-              <span class="text-[10px] text-slate-500 font-mono">Score: ${c.highest_score?.toFixed(3) || 'N/A'}</span>
-            </div>
-            <p class="text-slate-300 leading-relaxed">${c.parent_text}</p>
-          `;
-          citationsList.appendChild(div);
-        });
-      }
+async function run(g, first, request, onResult) {
+  const state = runs[g] = { [first]: { state: 'done' } };
+  const update = () => { if (graphView() === g) { paint(); if (selected) renderInspector(); } };
+  const result = $(`${g}Result`), btn = $(`${g}Btn`);
+  result.hidden = true;
+  btn.disabled = true;
+  $('sampleBtn').disabled = true;
+  update();
+  let last = first, finished = false;
+  try {
+    const res = await request();
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(typeof body.detail === 'string' ? body.detail : `The server returned an error (${res.status}).`);
     }
-  </script>
+    for await (const event of ndjson(res.body)) {
+      if (event.type === 'loading') {
+        last = g === 'ask' ? 'dense_lookup' : 'dense_index';
+        state[last] = { state: 'running', note: 'loading models' };
+      } else if (event.type === 'stage') {
+        state[event.stage] = { ...event, since: performance.now() };
+        last = event.stage;
+      } else if (event.type === 'result') {
+        finished = true;
+        onResult(event.data, state);
+      } else if (event.type === 'error') {
+        if (state[last]) state[last] = { ...state[last], state: 'failed' };
+        throw new Error(`Stopped at "${GRAPHS[g][last].name}". Check that Qdrant and PostgreSQL are running, then try again.`);
+      }
+      update();
+      // Steps under a few milliseconds would flash past; hold each briefly. Shown timings are the real ones.
+      if (event.state === 'running') await sleep(110);
+    }
+    if (!finished) throw new Error('The connection closed before the pipeline finished. Try again.');
+  } catch (err) {
+    const lost = err instanceof TypeError;
+    result.replaceChildren(el('p', 'verdict failed', 'Something went wrong'), el('p', '', lost ? 'Could not reach the server. Check that it is running, then try again.' : err.message));
+    for (const s of Object.values(state)) if (s.state === 'running') s.state = 'failed';
+    update();
+  } finally {
+    result.hidden = false;
+    btn.disabled = false;
+    $('sampleBtn').disabled = false;
+    if (g === 'ingest') loadDocs();
+  }
+}
+
+async function* ndjson(body) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) if (line) yield JSON.parse(line);
+  }
+}
+
+/* ---------- Ask ---------- */
+$('askForm').onsubmit = e => {
+  e.preventDefault();
+  const query = $('query').value.trim();
+  if (query.length < 2 || $('askBtn').disabled) return;
+  run('ask', 'query', () => fetch('/v1/ask/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, tenant_id: tenant(), top_k: 5 }),
+  }), showAnswer);
+};
+document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
+  $('query').value = b.dataset.q;
+  $('askForm').requestSubmit();
+});
+
+function showAnswer(data, state) {
+  const abstained = data.status === 'ABSTAIN';
+  state[abstained ? 'abstain' : 'answer'] = { state: data.status === 'SUCCESS' ? 'good' : 'abstain' };
+  const out = $('askResult');
+  const empty = !state.dense_lookup?.detail?.count && !state.bm25_lookup?.detail?.count;
+  if (empty) {
+    const add = el('button', 'link', 'Add a document');
+    add.type = 'button';
+    add.onclick = () => show('ingest');
+    out.replaceChildren(el('p', 'verdict abstain', 'This workspace has no matching documents'), add);
+    return;
+  }
+  const verdict = { SUCCESS: 'Every claim matches its source', FLAGGED: 'Some claims could not be matched to a source', ABSTAIN: 'Not enough evidence to answer' }[data.status];
+  out.replaceChildren(el('p', `verdict ${data.status === 'SUCCESS' ? '' : 'abstain'}`, verdict));
+
+  const answer = el('p', 'answer');
+  for (const part of data.answer.split(/(\[\d+\])/)) {
+    const id = part.match(/^\[(\d+)\]$/)?.[1];
+    if (id && data.citations.some(c => c.citation_id === +id)) {
+      const cite = el('button', 'cite', id);
+      cite.type = 'button';
+      cite.setAttribute('aria-label', `Open source ${id}`);
+      cite.onclick = () => { const s = $(`source-${id}`); s.open = true; s.scrollIntoView({ block: 'nearest' }); };
+      answer.append(cite);
+    } else answer.append(part);
+  }
+  out.append(answer);
+
+  if (data.citations.length) {
+    const box = el('div', 'sources');
+    box.append(el('h3', '', data.citations.length === 1 ? 'Source' : 'Sources'));
+    for (const c of data.citations) {
+      const d = el('details'), s = el('summary', '', `${c.citation_id}. ${c.filename}, ${c.section}`);
+      d.id = `source-${c.citation_id}`;
+      d.append(s, el('p', '', c.text));
+      box.append(d);
+    }
+    out.append(box);
+  }
+}
+
+/* ---------- Add documents ---------- */
+const file = $('file'), drop = $('drop');
+const chosen = () => $('fileName').textContent = file.files[0]?.name || 'Choose a file or drop it here';
+file.onchange = chosen;
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  if (e.dataTransfer.files.length) { file.files = e.dataTransfer.files; chosen(); }
+};
+
+function upload(getFile) {
+  run('ingest', 'upload', async () => {
+    const form = new FormData();
+    form.append('file', await getFile());
+    form.append('tenant_id', tenant());
+    return fetch('/v1/ingest/stream', { method: 'POST', body: form });
+  }, showIngested);
+}
+$('ingestForm').onsubmit = e => {
+  e.preventDefault();
+  if ($('ingestBtn').disabled) return;
+  if (!file.files.length) return file.click();
+  upload(() => file.files[0]);
+};
+$('sampleBtn').onclick = () => upload(async () => {
+  const res = await fetch('/sample-document');
+  if (!res.ok) throw new Error('The sample document is missing from the server.');
+  return new File([await res.blob()], 'company_sla_policy.txt', { type: 'text/plain' });
+});
+
+function showIngested(data, state) {
+  const out = $('ingestResult');
+  const skipped = data.status === 'SKIPPED';
+  if (skipped) state.skipped = { state: 'abstain' };
+  const chunks = `${data.total_chunks} ${data.total_chunks === 1 ? 'chunk' : 'chunks'}`;
+  const ask = el('button', 'link', 'Ask a question about it');
+  ask.type = 'button';
+  ask.onclick = () => { show('ask'); $('query').focus(); };
+  out.replaceChildren(
+    el('p', `verdict ${skipped ? 'abstain' : ''}`, skipped ? 'Already added' : data.status === 'SUMMARIZED' ? 'Summary added' : data.status === 'UPDATED' ? `Updated to version ${data.version}` : 'Document added'),
+    el('p', '', skipped ? `This workspace already has the content of ${data.filename}.` : data.status === 'SUMMARIZED' ? `${data.filename} was already here. You can now ask what it is about.` : `${data.filename} is ready to search, in ${chunks}.`),
+    ask,
+  );
+}
+
+/* ---------- Documents in the workspace ---------- */
+let docsRequest = 0;
+async function loadDocs(note = '') {
+  const request = ++docsRequest;   // a slower, older reply must not replace a newer one
+  let docs;
+  try {
+    const res = await fetch(`/v1/documents?${new URLSearchParams({ tenant_id: tenant() })}`);
+    if (!res.ok) throw new Error();
+    docs = await res.json();
+  } catch {
+    if (request !== docsRequest) return;
+    $('docList').replaceChildren();
+    $('docsNote').textContent = 'Could not load the list. Check that the server and PostgreSQL are running.';
+    return;
+  }
+  if (request !== docsRequest) return;
+  $('docsNote').textContent = note || (docs.length ? '' : 'Nothing here yet. Add a document above.');
+  $('docList').replaceChildren(...docs.map(docRow));
+}
+
+function docRow(doc) {
+  const li = el('li'), info = el('div');
+  const size = `${doc.chunks} ${doc.chunks === 1 ? 'chunk' : 'chunks'}`;
+  info.append(el('div', '', doc.filename), el('div', 'small soft', doc.version > 1 ? `Version ${doc.version}, ${size}` : size));
+  const button = (text, cls, onclick) => {
+    const b = el('button', `link small ${cls}`, text);
+    b.type = 'button';
+    b.setAttribute('aria-label', `${text} ${doc.filename}`);
+    b.onclick = onclick;
+    return b;
+  };
+  const start = button('Remove', '', () => {
+    const box = el('div', 'confirm');
+    const keep = button('Keep', '', () => { li.replaceChildren(info, start); start.focus(); });
+    box.append(button('Remove for good', 'danger', () => removeDoc(doc, box)), keep);
+    li.replaceChildren(info, box);
+    keep.focus();
+  });
+  li.append(info, start);
+  return li;
+}
+
+async function removeDoc(doc, box) {
+  if ($('ingestBtn').disabled) return $('docsNote').textContent = 'Wait for the current step to finish, then try again.';
+  const workspace = tenant();
+  const busy = on => $('ingestBtn').disabled = $('sampleBtn').disabled = on;
+  busy(true);
+  $('docsNote').textContent = '';
+  box.replaceChildren(el('span', 'small soft', 'Removing\u2026'));
+  let note = `${doc.filename} was removed.`;
+  try {
+    const res = await fetch(`/v1/documents?${new URLSearchParams({ filename: doc.filename, tenant_id: workspace })}`, { method: 'DELETE' });
+    if (!res.ok) note = (await res.json().catch(() => ({}))).detail || `Could not remove ${doc.filename}. Try again.`;
+    else {
+      // The last result may describe the document that is now gone
+      runs.ingest = {};
+      $('ingestResult').hidden = true;
+      if (view === 'ingest') inspect(null);
+    }
+  } catch {
+    note = 'Could not reach the server. Check that it is running, then try again.';
+  }
+  busy(false);
+  loadDocs(note);
+}
+
+/* ---------- Page ---------- */
+const tenant = () => $('tenant').value.trim() || 'enterprise_corp';
+let tenantTimer;
+$('tenant').oninput = () => {
+  $('tenantName').textContent = tenant();
+  $('docList').replaceChildren();   // never show another workspace's documents
+  clearTimeout(tenantTimer);
+  tenantTimer = setTimeout(loadDocs, 300);
+};
+
+function show(next) {
+  if (location.hash !== `#${next}`) location.hash = next;
+  else route();
+}
+function route() {
+  view = ['ask', 'ingest', 'how'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'ask';
+  document.querySelectorAll('nav button').forEach(b => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('how').hidden = view !== 'how';
+  $('pipeline').hidden = view === 'how';
+  $('ask').hidden = view !== 'ask';
+  $('ingest').hidden = view !== 'ingest';
+  if (view === 'ingest') loadDocs();
+  buildGraph();
+  inspect(null);
+  moveNavLine();
+  scrollTo(0, 0);
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
+addEventListener('hashchange', route);
+addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('peek')) unpeek(); else if (selected) inspect(null); });
+function moveNavLine() {
+  const tab = document.querySelector('nav [aria-current]');
+  $('navLine').style.width = `${tab.offsetWidth}px`;
+  $('navLine').style.transform = `translateX(${tab.offsetLeft}px)`;
+}
+addEventListener('resize', moveNavLine);
+document.fonts?.ready.then(moveNavLine);
+
+/* The dot grid trails the pointer slightly, and stops animating once it catches up */
+if (matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) {
+  const area = $('backdrop'), spot = $('spot');
+  let x = 0, y = 0, tx = 0, ty = 0, frame = 0;
+  const follow = () => {
+    x += (tx - x) * .16; y += (ty - y) * .16;
+    spot.style.setProperty('--x', `${x}px`); spot.style.setProperty('--y', `${y}px`);
+    frame = Math.hypot(tx - x, ty - y) > .5 ? requestAnimationFrame(follow) : 0;
+  };
+  area.addEventListener('pointermove', e => {
+    const box = area.getBoundingClientRect();
+    tx = e.clientX - box.left; ty = e.clientY - box.top;
+    if (!spot.classList.contains('on')) { x = tx; y = ty; spot.classList.add('on'); }
+    frame ||= requestAnimationFrame(follow);
+  });
+  area.addEventListener('pointerleave', () => spot.classList.remove('on'));
+}
+
+new ResizeObserver(() => { unpeek(); layout(); }).observe($('graph'));
+route();
+
+fetch('/v1/config').then(r => r.json()).then(c => {
+  cfg = c;
+  $('maxMb').textContent = c.max_upload_mb;
+  document.querySelectorAll('[data-cfg]').forEach(n => n.textContent = c[n.dataset.cfg]);
+  $('llmText').textContent = c.llm_model ? `OpenAI ${c.llm_model}` : 'No language model is connected, so answers are sentences copied from the best matching section';
+  if (selected) renderInspector();
+}).catch(() => {});
+</script>
 </body>
 </html>

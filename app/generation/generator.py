@@ -27,6 +27,7 @@ class GroundedAnswer(BaseModel):
     has_insufficient_context: bool = False
     context_blocks_used: List[CitationBlock] = Field(default_factory=list)
     model_name: str
+    from_llm: bool = False  # False when the offline fallback copied a sentence
     token_usage: Dict[str, int] = Field(default_factory=dict)
 
 
@@ -126,6 +127,7 @@ class GroundedGenerator:
             
 
         user_prompt = f"CONTEXT:\n{context.formatted_prompt_text}\n\nUSER QUESTION:\n{query}"
+        from_llm = False
         # 1. Read OpenAI LLM Call if API key configured
         if self._client:
             try:
@@ -143,6 +145,7 @@ class GroundedGenerator:
                     "completion_tokens": response.usage.completion_tokens,
                     "total_tokens": response.usage.total_tokens,
                 }
+                from_llm = True
 
             except Exception as e:
                 print(f"[GroundedGenerator] OprnAI API call failed: {e}. Falling back to deteminitstic mode.")
@@ -168,6 +171,7 @@ class GroundedGenerator:
             has_insufficient_context=is_abstaining,
             context_blocks_used=used_blocks,
             model_name=self.model_name,
+            from_llm=from_llm,
             token_usage=usage,
         )
 

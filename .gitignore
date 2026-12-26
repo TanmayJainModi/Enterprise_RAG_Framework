@@ -24,6 +24,8 @@ docker_data/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
 # Temporary / Local Scratch Files
 temporary.txt

@@ -201,6 +201,18 @@ curl -X POST http://localhost:8000/v1/ask \
 
 ---
 
+## 🖥️ Pipeline Dashboard
+
+Open `/dashboard` to ask questions and add documents while the pipeline graph lights up step by step. Select any step to see what it does, why it is there, its settings, and what it produced for the current request.
+
+Each document is also given a searchable summary, so questions such as "What is this document about?" work. With `OPENAI_API_KEY` set, the model writes it from the document's text; otherwise it is built from the title and headings. Documents added before this feature get a summary when you add them again.
+
+**Add documents** also lists what is in the workspace, with a Remove option. Removing a document deletes every version of it from Qdrant, BM25 and PostgreSQL. The same is available as `GET /v1/documents?tenant_id=...` and `DELETE /v1/documents?filename=...&tenant_id=...`. There are no logins, so anyone who can reach the server can remove documents.
+
+The dashboard uses two streaming endpoints, `POST /v1/ask/stream` and `POST /v1/ingest/stream`. They take the same input as `/v1/ask` and `/v1/ingest`, and return one JSON event per line as each stage starts and ends, followed by the result.
+
+---
+
 ## 🧪 Running Automated Tests and Evaluations Locally
 
 ```bash

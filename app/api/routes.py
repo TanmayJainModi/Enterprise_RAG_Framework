@@ -4,41 +4,61 @@ Production REST Endpoints for Enterprise RAG (Task 4.4 & Phase 5)
 Routes:
 - POST /v1/ingest: Multi-format document upload, content hashing, and dual indexing
 - POST /v1/ask: End-to-end question answering pipeline with citation guardrails
+- POST /v1/ingest/stream, POST /v1/ask/stream: Same pipelines, reporting each stage live (NDJSON)
+- GET /v1/documents, DELETE /v1/documents: List a workspace's documents, or remove one
+- GET /v1/config: Active pipeline settings, shown in the dashboard
 - GET /v1/health: Qdrant and PostgreSQL health probes
 """
 
 import os
+import json
+import queue
 import socket
 import asyncio
+import logging
 import shutil
 import tempfile
+import threading
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
-from sqlalchemy import select, text
-import httpx
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, func, select
 
 from app.database.connection import async_session_factory, is_postgres_available
 from app.database.models import Document, DocumentChunk
 from app.ingestion.parser import DocumentParser
 from app.ingestion.hasher import compute_file_sha256, evaluate_ingestion_action, IngestionAction
 from app.ingestion.chunker import HierarchicalChunker
+from app.ingestion.summarizer import DocumentSummarizer
 from app.retrieval.hybrid import HybridRetriever
 from app.generation.context import ContextReconstructor
 from app.generation.generator import GroundedGenerator
 from app.verification.guardrails import QualityGuardrail, GuardedRAGResponse, RAGResponseStatus
 from app.telemetry.tracker import StageTimer
-from app.api.schemas import AskRequest, IngestResponse, HealthResponse
+from app.api.schemas import AskRequest, DocumentInfo, IngestResponse, HealthResponse
+
+logger = logging.getLogger(__name__)
+
+CHILD_SIZE = 150
+CHILD_OVERLAP = 30
+PARENT_MAX_SIZE = 800
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
 router = APIRouter(prefix="/v1", tags=["Enterprise RAG Service"])
 
 # Lazy singletons for memory and startup efficiency
 _parser: Optional[DocumentParser] = None
 _chunker: Optional[HierarchicalChunker] = None
+_summarizer: Optional[DocumentSummarizer] = None
 _hybrid_retriever: Optional[HybridRetriever] = None
 _context_reconstructor: Optional[ContextReconstructor] = None
 _generator: Optional[GroundedGenerator] = None
 _guardrail: Optional[QualityGuardrail] = None
+
+# Stops concurrent first requests from each loading the models
+_retriever_lock = threading.Lock()
 
 
 def get_parser() -> DocumentParser:
@@ -51,14 +71,26 @@ def get_parser() -> DocumentParser:
 def get_chunker() -> HierarchicalChunker:
     global _chunker
     if _chunker is None:
-        _chunker = HierarchicalChunker(child_size=150, child_overlap=30, parent_max_size=800)
+        _chunker = HierarchicalChunker(
+            child_size=CHILD_SIZE,
+            child_overlap=CHILD_OVERLAP,
+            parent_max_size=PARENT_MAX_SIZE,
+        )
     return _chunker
+
+
+def get_summarizer() -> DocumentSummarizer:
+    global _summarizer
+    if _summarizer is None:
+        _summarizer = DocumentSummarizer()
+    return _summarizer
 
 
 def get_hybrid_retriever() -> HybridRetriever:
     global _hybrid_retriever
-    if _hybrid_retriever is None:
-        _hybrid_retriever = HybridRetriever()
+    with _retriever_lock:
+        if _hybrid_retriever is None:
+            _hybrid_retriever = HybridRetriever()
     return _hybrid_retriever
 
 
@@ -120,102 +152,191 @@ def validate_document_file(filename: str) -> str:
     return file_ext
 
 
-@router.post("/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
-async def ingest_document(
-    file: UploadFile = File(..., description="Document file to index (PDF, MD, TXT)"),
-    tenant_id: str = Form("default", description="Tenant isolation identifier"),
-    version: int = Form(1, description="Document revision version"),
-):
-    """
-    Multi-format document ingestion pipeline:
-    1. Saves uploaded stream to temporary disk location
-    2. Computes streaming SHA-256 fingerprint
-    3. Evaluates duplicate/update status against PostgreSQL
-    4. Slices document into Hierarchical Parent-Child chunks
-    5. Dual-indexes child chunks into Qdrant (Dense) and BM25 (Sparse)
-    6. Persists document metadata into PostgreSQL
-    """
-    file_ext = validate_document_file(file.filename)
+@router.get("/config")
+def pipeline_config() -> Dict[str, Any]:
+    """Settings the pipeline runs with. Does not load any models."""
+    return {
+        "child_words": CHILD_SIZE,
+        "child_overlap_words": CHILD_OVERLAP,
+        "parent_max_words": PARENT_MAX_SIZE,
+        "embedding_model": os.getenv("DENSE_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"),
+        "vector_dim": int(os.getenv("DENSE_VECTOR_DIM", 384)),
+        "reranker_model": os.getenv("CROSS_ENCODER_RERANKER_MODEL", "BAAI/bge-reranker-base"),
+        "candidates": int(os.getenv("TOP_CANDIDATES_FUSED", 20)),
+        "rrf_k": int(os.getenv("RRF_K", 60)),
+        "rrf_dense_weight": float(os.getenv("RRF_DENSE_WEIGHT", 0.7)),
+        "rrf_sparse_weight": float(os.getenv("RRF_SPARSE_WEIGHT", 0.3)),
+        "relevance_threshold": float(os.getenv("RELEVANCE_THRESHOLD", 0.60)),
+        "faithfulness_threshold": 0.80,
+        "llm_model": os.getenv("LLM_MODEL", "gpt-4o-mini") if os.getenv("OPENAI_API_KEY") else None,
+        "max_upload_mb": MAX_UPLOAD_MB,
+    }
 
-    # Save file to a secure temporary file
-    temp_dir = Path(tempfile.gettempdir()) / "enterprise_rag_uploads"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    temp_file_path = temp_dir / file.filename
+
+def _save_upload(file: UploadFile) -> Path:
+    """
+    Copies an upload into its own temp directory, enforcing the size limit.
+    Only the base name is kept, so a crafted filename cannot escape the directory.
+    """
+    filename = Path((file.filename or "").replace("\\", "/")).name
+    validate_document_file(filename)
+
+    temp_dir = Path(tempfile.mkdtemp(prefix="enterprise_rag_"))
+    path = temp_dir / filename
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    written = 0
+    try:
+        with open(path, "wb") as out:
+            while block := file.file.read(1024 * 1024):
+                written += len(block)
+                if written > limit:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File is larger than the {MAX_UPLOAD_MB} MB limit.",
+                    )
+                out.write(block)
+    except BaseException:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+    return path
+
+
+async def _run_ingest(path: Path, tenant_id: str, timer: StageTimer) -> IngestResponse:
+    """
+    Indexes a saved upload, then deletes it. Parsing, embedding and index writes run
+    on worker threads so the event loop stays free for other requests.
+    """
+    filename = path.name
+    file_type = path.suffix.lower().lstrip(".")
 
     try:
-        with open(temp_file_path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
-
-        # 1. Compute content hash
-        content_hash = compute_file_sha256(temp_file_path)
+        with timer.stage("hash") as detail:
+            content_hash = await run_in_threadpool(compute_file_sha256, path)
+            detail["sha256"] = content_hash
 
         async with async_session_factory() as session:
-            # 2. Check if identical document already exists
-            decision = await evaluate_ingestion_action(
-                session=session,
-                filename=file.filename,
-                content_hash=content_hash,
-                tenant_id=tenant_id,
-            )
+            with timer.stage("duplicate_check") as detail:
+                decision = await evaluate_ingestion_action(
+                    session=session,
+                    filename=filename,
+                    content_hash=content_hash,
+                    tenant_id=tenant_id,
+                )
+                detail.update(action=decision.action.value, version=decision.target_version)
 
-            if decision.action == IngestionAction.SKIP:
+                # A known document may lack a summary, or have only an outline from before a key was set
+                known = decision.action == IngestionAction.SKIP
+                # The same content may arrive under another name; index it under the recorded one
+                indexed_name = (
+                    (await session.get(Document, decision.existing_document_id)).filename
+                    if known else filename
+                )
+                old_summary = await session.scalar(
+                    select(DocumentChunk).where(
+                        DocumentChunk.document_id == decision.existing_document_id,
+                        DocumentChunk.parent_id.endswith("_sum", autoescape=True),
+                    )
+                ) if known else None
+                kind = (old_summary.chunk_metadata or {}).get("summary") if old_summary else None
+                needs_summary = kind is None or (kind == "outline" and get_summarizer().uses_llm)
+                detail["summary_only"] = known and needs_summary
+
+            if known and not needs_summary:
                 return IngestResponse(
                     status="SKIPPED",
-                    filename=file.filename,
+                    filename=filename,
                     content_hash=content_hash,
-                    file_type=file_ext.replace(".", ""),
+                    file_type=file_type,
                     tenant_id=tenant_id,
                     version=decision.target_version,
                     total_chunks=0,
                     message="Identical document hash already indexed for this tenant. Skipped re-indexing.",
                 )
 
-            # 3. Parse document
-            parser = get_parser()
-            parsed_doc = parser.parse_file(
-                temp_file_path,
-                tenant_id=tenant_id,
-                version=decision.target_version,
-            )
-
-            # 4. Hierarchical Chunking
-            chunker = get_chunker()
-            chunks = chunker.chunk_document(parsed_doc)
-
-            # 5. Dual Indexing
-            retriever = get_hybrid_retriever()
-            retriever.dense_retriever.index_chunks(chunks)
-            retriever.sparse_retriever.index_chunks(chunks)
-
-            # 6. Save records in PostgreSQL
-            doc_record = Document(
-                filename=file.filename,
-                content_hash=content_hash,
-                file_type=parsed_doc.file_type,
-                version=decision.target_version,
-                tenant_id=tenant_id,
-            )
-            session.add(doc_record)
-            await session.flush()
-
-            db_chunks = [
-                DocumentChunk(
-                    document_id=doc_record.id,
-                    chunk_index=c.chunk_index,
-                    parent_id=c.parent_id,
-                    child_text=c.child_text,
-                    parent_text=c.parent_text,
-                    token_count=c.token_count,
-                    chunk_metadata=c.metadata,
+            with timer.stage("parse") as detail:
+                parsed_doc = await run_in_threadpool(
+                    get_parser().parse_file,
+                    path,
+                    tenant_id=tenant_id,
+                    version=decision.target_version,
                 )
-                for c in chunks
-            ]
-            session.add_all(db_chunks)
-            await session.commit()
+                parsed_doc.filename = indexed_name
+                detail["sections"] = [s.title for s in parsed_doc.sections[:8]]
+                detail["count"] = len(parsed_doc.sections)
+
+            with timer.stage("summarize") as detail:
+                summary = await run_in_threadpool(get_summarizer().summarize, parsed_doc)
+                detail["text"] = summary.parent_text
+                detail["kind"] = summary.metadata["summary"]
+
+            with timer.stage("chunk") as detail:
+                chunks = [] if known else await run_in_threadpool(
+                    get_chunker().chunk_document, parsed_doc
+                )
+                chunks.append(summary)
+                detail["children"] = len(chunks)
+                detail["parents"] = len({c.parent_id for c in chunks})
+
+            if _hybrid_retriever is None:
+                timer.emit({"type": "loading"})
+            retriever = await run_in_threadpool(get_hybrid_retriever)
+
+            with timer.stage("dense_index") as detail:
+                detail["count"] = await run_in_threadpool(
+                    retriever.dense_retriever.index_chunks, chunks
+                )
+            with timer.stage("bm25_index") as detail:
+                detail["count"] = await run_in_threadpool(
+                    retriever.sparse_retriever.index_chunks, chunks
+                )
+
+            with timer.stage("persist") as detail:
+                if known:
+                    document_id = decision.existing_document_id
+                    if old_summary:
+                        await session.delete(old_summary)
+                else:
+                    doc_record = Document(
+                        filename=filename,
+                        content_hash=content_hash,
+                        file_type=parsed_doc.file_type,
+                        version=decision.target_version,
+                        tenant_id=tenant_id,
+                    )
+                    session.add(doc_record)
+                    await session.flush()
+                    document_id = doc_record.id
+
+                session.add_all([
+                    DocumentChunk(
+                        document_id=document_id,
+                        chunk_index=c.chunk_index,
+                        parent_id=c.parent_id,
+                        child_text=c.child_text,
+                        parent_text=c.parent_text,
+                        token_count=c.token_count,
+                        chunk_metadata=c.metadata,
+                    )
+                    for c in chunks
+                ])
+                await session.commit()
+                detail["rows"] = len(chunks) + (0 if known else 1)
+
+            if known:
+                return IngestResponse(
+                    status="SUMMARIZED",
+                    filename=filename,
+                    content_hash=content_hash,
+                    file_type=parsed_doc.file_type,
+                    tenant_id=tenant_id,
+                    version=decision.target_version,
+                    total_chunks=1,
+                    message="Document was already indexed. Its summary has been added or updated.",
+                )
 
             return IngestResponse(
                 status="INDEXED" if decision.action == IngestionAction.INDEX_NEW else "UPDATED",
-                filename=file.filename,
+                filename=filename,
                 content_hash=content_hash,
                 file_type=parsed_doc.file_type,
                 tenant_id=tenant_id,
@@ -223,27 +344,118 @@ async def ingest_document(
                 total_chunks=len(chunks),
                 message=f"Document successfully indexed into Qdrant & BM25 with {len(chunks)} chunks.",
             )
-
     finally:
-        if temp_file_path.exists():
-            temp_file_path.unlink()
+        shutil.rmtree(path.parent, ignore_errors=True)
 
 
-@router.post("/ask", response_model=GuardedRAGResponse)
-def ask_question(request: AskRequest):
+@router.post("/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
+async def ingest_document(
+    file: UploadFile = File(..., description="Document file to index (PDF, MD, TXT)"),
+    tenant_id: str = Form("default", description="Tenant isolation identifier"),
+    version: int = Form(1, description="Ignored: the version is assigned automatically"),
+):
     """
-    End-to-End Enterprise RAG Pipeline:
-    1. Hybrid Retrieval (Qdrant Dense + BM25 Sparse + RRF)
-    2. Cross-Encoder Precision Reranking (bge-reranker-base)
-    3. Fail-Fast Check: Early abstention if top candidate score is below threshold
-    4. Hierarchical Context Reconstruction & Deduplication
-    5. Grounded Generation with mandatory bracket citations [1], [2]
-    6. Quality Guardrail: Claim-level entailment and hallucination audit
+    Multi-format document ingestion pipeline: SHA-256 fingerprint, duplicate check,
+    parsing, parent-child chunking, dual indexing (Qdrant + BM25), PostgreSQL metadata.
+    The document version is assigned automatically.
     """
-    timer = StageTimer()
+    path = await run_in_threadpool(_save_upload, file)
+    return await _run_ingest(path, tenant_id, StageTimer())
+
+
+# Keeps running ingestions referenced, so they finish even if the browser disconnects
+_ingest_tasks: set = set()
+
+
+@router.post("/ingest/stream")
+async def ingest_document_stream(
+    file: UploadFile = File(..., description="Document file to index (PDF, MD, TXT)"),
+    tenant_id: str = Form("default", description="Tenant isolation identifier"),
+):
+    """Same as /ingest, streaming one JSON event per line as each stage starts and ends."""
+    path = await run_in_threadpool(_save_upload, file)
+    events: asyncio.Queue = asyncio.Queue()
+
+    async def work():
+        try:
+            result = await _run_ingest(path, tenant_id, StageTimer(on_event=events.put_nowait))
+            events.put_nowait({"type": "result", "data": result.model_dump(mode="json")})
+        except Exception:
+            logger.exception("Streaming ingestion failed")
+            events.put_nowait({"type": "error"})
+        finally:
+            events.put_nowait(None)
+
+    task = asyncio.create_task(work())
+    _ingest_tasks.add(task)
+    task.add_done_callback(_ingest_tasks.discard)
+
+    async def stream():
+        while (event := await events.get()) is not None:
+            yield json.dumps(event) + "\n"
+
+    return _ndjson(stream())
+
+
+@router.get("/documents", response_model=List[DocumentInfo])
+async def list_documents(tenant_id: str = "default"):
+    """Documents in a workspace, by name."""
+    async with async_session_factory() as session:
+        rows = await session.execute(
+            select(
+                Document.filename,
+                func.max(Document.version),
+                func.count(DocumentChunk.id),
+            )
+            .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
+            .where(Document.tenant_id == tenant_id)
+            .group_by(Document.filename)
+            .order_by(Document.filename)
+        )
+        return [DocumentInfo(filename=f, version=v, chunks=c) for f, v, c in rows]
+
+
+@router.delete("/documents", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_document(filename: str, tenant_id: str = "default"):
+    """
+    Removes a document and all its versions from Qdrant, BM25 and PostgreSQL.
+    The PostgreSQL record goes last: if an index fails, the document stays listed
+    and removing it again finishes the job.
+    """
+    async with async_session_factory() as session:
+        match = (Document.filename == filename, Document.tenant_id == tenant_id)
+        if not await session.scalar(select(Document.id).where(*match).limit(1)):
+            raise HTTPException(status_code=404, detail=f"{filename} is not in this workspace.")
+        try:
+            retriever = await run_in_threadpool(get_hybrid_retriever)
+            await run_in_threadpool(retriever.dense_retriever.remove_document, filename, tenant_id)
+            await run_in_threadpool(retriever.sparse_retriever.remove_document, filename, tenant_id)
+            await session.execute(delete(Document).where(*match))  # chunks and jobs cascade
+            await session.commit()
+        except Exception:
+            logger.exception("Removing a document failed")
+            raise HTTPException(
+                status_code=503,
+                detail=f"Could not finish removing {filename}. Check that Qdrant and PostgreSQL are running, then remove it again.",
+            )
+
+
+def _ndjson(content) -> StreamingResponse:
+    return StreamingResponse(
+        content,
+        media_type="application/x-ndjson",
+        # Stops proxies from buffering the stream
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _run_ask(request: AskRequest, timer: StageTimer) -> GuardedRAGResponse:
+    """Retrieval, context expansion, generation and verification for one question."""
+    if _hybrid_retriever is None:
+        timer.emit({"type": "loading"})
+    retriever = get_hybrid_retriever()
 
     # 1. Retrieve & Rerank (tracks dense, bm25, rrf, and rerank)
-    retriever = get_hybrid_retriever()
     retrieved_chunks = retriever.retrieve(
         query=request.query,
         tenant_id=request.tenant_id,
@@ -252,28 +464,75 @@ def ask_question(request: AskRequest):
     )
 
     # 2. Reconstruct Parent Context
-    with timer.stage("context_expansion"):
-        reconstructor = get_context_reconstructor()
-        reconstructed_context = reconstructor.reconstruct(retrieved_chunks)
+    with timer.stage("context_expansion") as detail:
+        context = get_context_reconstructor().reconstruct(retrieved_chunks)
+        detail["words"] = context.total_words
+        detail["blocks"] = [
+            {"citation_id": b.citation_id, "section": b.section_title, "filename": b.filename}
+            for b in context.blocks
+        ]
 
     # 3. Generate Grounded Answer
-    with timer.stage("generation"):
-        generator = get_generator()
-        grounded_answer = generator.generate(
-            query=request.query,
-            context=reconstructed_context,
-        )
+    with timer.stage("generation") as detail:
+        grounded_answer = get_generator().generate(query=request.query, context=context)
+        detail["tokens"] = grounded_answer.token_usage.get("total_tokens", 0)
+        detail["model"] = grounded_answer.model_name if grounded_answer.from_llm else None
 
-    # 4. Apply Quality Guardrail & Claim-Level Entailment Verification
-    with timer.stage("verification"):
+    # 4. Apply Quality Guardrail & Claim-Level Verification
+    with timer.stage("verification") as detail:
         guardrail = get_guardrail()
-        guarded_response = guardrail.evaluate(
+        response = guardrail.evaluate(
             query=request.query,
             grounded_answer=grounded_answer,
-            context=reconstructed_context,
+            context=context,
         )
+        detail["status"] = response.status.value
+        detail["reason"] = response.abstention_reason
+        detail["low_relevance"] = bool(
+            context.blocks and context.blocks[0].highest_score < guardrail.retrieval_threshold
+        )
+        report = response.verification_report
+        detail["claims"] = [
+            {"text": c.claim_text, "status": c.status.value, "score": c.entailment_score}
+            for c in (report.claims if report else [])
+        ]
 
     # 5. Attach telemetry latency profile
-    guarded_response.latency_ms = timer.get_summary().to_dict()
+    response.latency_ms = timer.get_summary().to_dict()
+    return response
 
-    return guarded_response
+
+@router.post("/ask", response_model=GuardedRAGResponse)
+def ask_question(request: AskRequest):
+    """
+    End-to-End Enterprise RAG Pipeline:
+    1. Hybrid Retrieval (Qdrant Dense + BM25 Sparse + RRF)
+    2. Cross-Encoder Precision Reranking (bge-reranker-base)
+    3. Hierarchical Context Reconstruction & Deduplication
+    4. Grounded Generation with mandatory bracket citations [1], [2]
+    5. Quality Guardrail: abstention thresholds and claim-level audit
+    """
+    return _run_ask(request, StageTimer())
+
+
+@router.post("/ask/stream")
+def ask_question_stream(request: AskRequest):
+    """Same as /ask, streaming one JSON event per line as each stage starts and ends."""
+    events: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            response = _run_ask(request, StageTimer(on_event=events.put))
+            events.put({"type": "result", "data": response.model_dump(mode="json")})
+        except Exception:
+            logger.exception("Streaming question failed")
+            events.put({"type": "error"})
+        finally:
+            events.put(None)
+
+    def stream():
+        threading.Thread(target=work, daemon=True).start()
+        while (event := events.get()) is not None:
+            yield json.dumps(event) + "\n"
+
+    return _ndjson(stream())

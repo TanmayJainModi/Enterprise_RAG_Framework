@@ -8,6 +8,7 @@ Pairs 1:1 with Qdrant dense vector chunks for Reciprocal Rank Fusion (RRF).
 import os
 import re
 import pickle
+import threading
 from typing import List, Dict, Any, Optional
 from rank_bm25 import BM25Okapi
 
@@ -19,7 +20,11 @@ class SparseRetriever:
     """
 
     def __init__(self, persistence_path: Optional[str] = None):
-        self.persistence_path = persistence_path or r"D:\PROJECTS\EnterpriseRAG\.cache\bm25_index.pkl"
+        self.persistence_path = persistence_path or os.getenv(
+            "BM25_INDEX_PATH", r"D:\PROJECTS\EnterpriseRAG\.cache\bm25_index.pkl"
+        )
+        # Uploads index on worker threads, so rebuilds must not overlap
+        self._index_lock = threading.Lock()
         self.chunks: List[HierarchicalChunk] = []
         self.corpus_tokens: List[List[str]] = []
         self.bm25: Optional[BM25Okapi] = None
@@ -46,14 +51,29 @@ class SparseRetriever:
         if not chunks:
             return 0
 
-        # Avoid duplicate chunks by chunk_id
-        existing_ids = {c.chunk_id for c in self.chunks}
-        new_chunks = [c for c in chunks if c.chunk_id not in existing_ids]
+        with self._index_lock:
+            return self._index_chunks_locked(chunks)
 
-        if not new_chunks:
+    def _index_chunks_locked(self, chunks: List[HierarchicalChunk]) -> int:
+        # Add new chunks, and replace any whose content changed (a rewritten summary)
+        positions = {c.chunk_id: i for i, c in enumerate(self.chunks)}
+        updated = list(self.chunks)
+        changed = 0
+        for chunk in chunks:
+            position = positions.get(chunk.chunk_id)
+            if position is None:
+                positions[chunk.chunk_id] = len(updated)
+                updated.append(chunk)
+            elif updated[position] != chunk:
+                updated[position] = chunk
+            else:
+                continue
+            changed += 1
+
+        if not changed:
             return 0
 
-        self.chunks.extend(new_chunks)
+        self.chunks = updated
 
         # Tokenize all child chunks for BM25
         self.corpus_tokens = [self.tokenize(c.child_text) for c in self.chunks]
@@ -61,7 +81,24 @@ class SparseRetriever:
 
         # Persist to disk
         self.save()
-        return len(new_chunks)
+        return changed
+
+    def remove_document(self, filename: str, tenant_id: str) -> int:
+        """Drops every chunk of a document, all versions included, and persists the result."""
+        with self._index_lock:
+            kept = [
+                c for c in self.chunks
+                if (c.metadata.get("filename"), c.metadata.get("tenant_id", "default"))
+                != (filename, tenant_id)
+            ]
+            removed = len(self.chunks) - len(kept)
+            if removed:
+                self.chunks = kept
+                self.corpus_tokens = [self.tokenize(c.child_text) for c in kept]
+                # BM25Okapi cannot be built over an empty corpus
+                self.bm25 = BM25Okapi(self.corpus_tokens) if kept else None
+                self.save()
+            return removed
 
     def search(
         self,
@@ -74,7 +111,11 @@ class SparseRetriever:
         Applies tenant filtering to match multi-tenant security reqquirements.
         """
 
-        if not self.bm25 or not self.chunks:
+        # Taken together, so a removal mid-search cannot pair scores with the wrong chunks
+        with self._index_lock:
+            bm25, chunks = self.bm25, self.chunks
+
+        if not bm25 or not chunks:
             return []
 
         query_tokens = self.tokenize(query)
@@ -83,11 +124,11 @@ class SparseRetriever:
 
 
         # GGet raw BM25 scores for all documents in the corpus
-        scores = self.bm25.get_scores(query_tokens)
+        scores = bm25.get_scores(query_tokens)
 
         # Pair scores with their corresponding chunks and apply tenant filter
         scored_candidates = []
-        for score, chunk in zip(scores, self.chunks):
+        for score, chunk in zip(scores, chunks):
             # Only consider positive scores and matching tenant
             chunk_tenant = chunk.metadata.get("tenant_id", "default")
             if score > 0.0 and chunk_tenant == tenant_id:

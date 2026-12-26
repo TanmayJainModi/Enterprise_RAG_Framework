@@ -141,6 +141,21 @@ class DenseRetriever:
 
         return total_indexed
 
+    def remove_document(self, filename: str, tenant_id: str) -> None:
+        """Deletes every point of a document, all versions included."""
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(key="tenant_id", match=models.MatchValue(value=tenant_id)),
+                        models.FieldCondition(key="filename", match=models.MatchValue(value=filename)),
+                    ]
+                )
+            ),
+            wait=True,
+        )
+
     def search(
         self,
         query: str,

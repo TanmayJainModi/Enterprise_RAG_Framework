@@ -80,6 +80,13 @@ def root():
     }
 
 
+@app.get("/sample-document", response_class=FileResponse)
+def get_sample_document():
+    """The SLA policy the dashboard's example questions refer to."""
+    path = Path(__file__).resolve().parent.parent / "data" / "sample_docs" / "company_sla_policy.txt"
+    return FileResponse(path, media_type="text/plain")
+
+
 @app.get("/dashboard", response_class=FileResponse)
 def get_dashboard():
     dashboard_path = Path(__file__).resolve().parent / "static" / "dashboard.html"
