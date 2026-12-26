@@ -4,6 +4,7 @@ FastAPI Application Entry Point (Task 4.4 & Phase 5)
 Enterprise Hybrid RAG Platform API
 """
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -20,7 +21,8 @@ os.environ.setdefault("TORCH_HOME", r"D:\PROJECTS\EnterpriseRAG\.cache\torch")
 
 load_dotenv()
 
-from app.api.routes import router as rag_router
+from app.api import demo
+from app.api.routes import demo_upkeep, router as rag_router
 from app.database.init_db import init_database
 
 
@@ -37,7 +39,12 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[FastAPI Startup] Warning: Could not initialize database on startup: {e}")
 
+    upkeep = asyncio.create_task(demo_upkeep()) if demo.ENABLED else None
+
     yield
+
+    if upkeep:
+        upkeep.cancel()
 
     print("[FastAPI Shutdown] Shutting down service.")
 

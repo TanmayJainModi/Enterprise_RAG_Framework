@@ -267,7 +267,7 @@
         </form>
         <div class="result" id="askResult" aria-live="polite" hidden></div>
         <div class="examples small">
-          <p class="soft">Questions for the sample SLA policy</p>
+          <p class="soft" id="exampleNote">Questions for the sample SLA policy</p>
           <ul>
             <li><button type="button" class="chip" data-q="What is the required engineering response time for Severity 1 incidents?">How fast must a Severity 1 incident get a response?</button></li>
             <li><button type="button" class="chip" data-q="What is this document about?">What is this document about?</button></li>
@@ -280,6 +280,7 @@
         <form id="ingestForm">
           <h2>Add a document</h2>
           <p class="soft">It is split into chunks and indexed twice: by meaning and by keyword.</p>
+          <p class="small" id="demoNote" style="margin-top: 12px" hidden>This is a public demo. Your documents are kept apart from other visitors' and deleted after about a day. Please don't add anything confidential.</p>
           <label id="drop"><input type="file" id="file" accept=".pdf,.md,.txt"><span id="fileName">Choose a file or drop it here</span><br><span class="small soft">PDF, Markdown or text, up to <span id="maxMb">10</span> MB</span></label>
           <div class="actions">
             <button class="primary" id="ingestBtn">Add document</button>
@@ -288,7 +289,7 @@
         </form>
         <div class="result" id="ingestResult" aria-live="polite" hidden></div>
         <div id="docs">
-          <h3>Documents in this workspace</h3>
+          <h3 id="docsTitle">Documents in this workspace</h3>
           <p class="small soft" id="docsNote" role="status"></p>
           <ul id="docList"></ul>
         </div>
@@ -338,7 +339,7 @@
       <li>Claims are checked by word and number overlap, so a wrong detail inside an otherwise matching sentence can pass.</li>
       <li>When a document is updated, some chunks from its older version can stay searchable. Removing the document clears every version.</li>
       <li>Each question stands alone. There is no conversation memory.</li>
-      <li>Workspaces separate documents, but there are no logins, so they are not a security boundary. Anyone who can open this page can add and remove documents.</li>
+      <li id="accessNote">Workspaces separate documents, but there are no logins, so they are not a security boundary. Anyone who can open this page can add and remove documents.</li>
     </ul>
   </article>
 </main>
@@ -715,6 +716,7 @@ async function run(g, first, request, onResult) {
         onResult(event.data, state);
       } else if (event.type === 'error') {
         if (state[last]) state[last] = { ...state[last], state: 'failed' };
+        if (event.detail) throw new Error(event.detail);
         throw new Error(`Stopped at "${GRAPHS[g][last].name}". Check that Qdrant and PostgreSQL are running, then try again.`);
       }
       update();
@@ -918,6 +920,36 @@ async function removeDoc(doc, box) {
   loadDocs(note);
 }
 
+/* ---------- Public demo ---------- */
+// Each browser gets its own workspace, with the sample document ready to ask about
+async function startDemo() {
+  let id;
+  try { id = localStorage.getItem('demoWorkspace'); } catch {}
+  id ||= `demo-${Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')}`;
+  try { localStorage.setItem('demoWorkspace', id); } catch {}
+  $('tenant').value = id;
+  document.querySelector('details.workspace').hidden = true;
+  $('demoNote').hidden = false;
+  $('docsTitle').textContent = 'Your documents';
+  $('accessNote').textContent = 'There are no logins. This demo gives each browser its own workspace and clears documents after about a day, so it is not a place for confidential files.';
+  const buttons = [$('askBtn'), $('ingestBtn'), $('sampleBtn'), ...document.querySelectorAll('[data-q]')];
+  const note = $('exampleNote'), text = note.textContent;
+  buttons.forEach(b => b.disabled = true);
+  try {
+    const docs = await (await fetch(`/v1/documents?${new URLSearchParams({ tenant_id: id })}`)).json();
+    if (Array.isArray(docs) && !docs.length) {
+      note.textContent = 'Getting the sample document ready\u2026';
+      const form = new FormData();
+      form.append('file', new File([await (await fetch('/sample-document')).blob()], 'company_sla_policy.txt', { type: 'text/plain' }));
+      form.append('tenant_id', id);
+      await fetch('/v1/ingest', { method: 'POST', body: form });
+    }
+  } catch {}   // the page still works; the sample can be added by hand
+  note.textContent = text;
+  buttons.forEach(b => b.disabled = false);
+  if (view === 'ingest') loadDocs();
+}
+
 /* ---------- Page ---------- */
 const tenant = () => $('tenant').value.trim() || 'enterprise_corp';
 let tenantTimer;
@@ -983,6 +1015,7 @@ fetch('/v1/config').then(r => r.json()).then(c => {
   document.querySelectorAll('[data-cfg]').forEach(n => n.textContent = c[n.dataset.cfg]);
   $('llmText').textContent = c.llm_model ? `OpenAI ${c.llm_model}` : 'No language model is connected, so answers are sentences copied from the best matching section';
   if (selected) renderInspector();
+  if (c.public_demo) startDemo();
 }).catch(() => {});
 </script>
 </body>

@@ -1,6 +1,7 @@
 # Server settings, used on top of docker-compose.yml:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# Needs a .env file beside it with POSTGRES_PASSWORD (letters and digits only) and, optionally, OPENAI_API_KEY.
+# Needs a .env file beside it with POSTGRES_PASSWORD (letters and digits only), SITE_ADDRESS (the
+# public domain, without https://) and, optionally, OPENAI_API_KEY.
 services:
   qdrant:
     ports: !reset []
@@ -11,14 +12,47 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
 
   rag_api:
-    # The app has no login, so it is reachable only from the server itself or through an SSH tunnel
+    # Visitors come in through Caddy; this port is reachable only from the server itself
     ports: !override
       - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://rag_admin:${POSTGRES_PASSWORD}@postgres:5432/enterprise_rag
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      PUBLIC_DEMO: "1"     # no logins, so limits apply: see app/api/demo.py
+      MAX_UPLOAD_MB: "3"
     volumes:
       - rag_data:/data   # BM25 index, kept across deployments
 
+  # HTTPS, with certificates obtained and renewed automatically
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      rag_api:
+        condition: service_healthy
+    networks:
+      - rag_network
+
+configs:
+  caddyfile:
+    content: |
+      ${SITE_ADDRESS:?Set SITE_ADDRESS in .env}
+      redir / /dashboard
+      request_body {
+        max_size 4MB
+      }
+      reverse_proxy rag_api:8000 {
+        flush_interval -1
+      }
+
 volumes:
   rag_data:
+  caddy_data:

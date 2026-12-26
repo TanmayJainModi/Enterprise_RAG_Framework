@@ -19,13 +19,15 @@ import logging
 import shutil
 import tempfile
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
+from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
 
+from app.api import demo
 from app.database.connection import async_session_factory, is_postgres_available
 from app.database.models import Document, DocumentChunk
 from app.ingestion.parser import DocumentParser
@@ -170,6 +172,7 @@ def pipeline_config() -> Dict[str, Any]:
         "faithfulness_threshold": 0.80,
         "llm_model": os.getenv("LLM_MODEL", "gpt-4o-mini") if os.getenv("OPENAI_API_KEY") else None,
         "max_upload_mb": MAX_UPLOAD_MB,
+        "public_demo": demo.ENABLED,
     }
 
 
@@ -276,6 +279,8 @@ async def _run_ingest(path: Path, tenant_id: str, timer: StageTimer) -> IngestRe
                 chunks.append(summary)
                 detail["children"] = len(chunks)
                 detail["parents"] = len({c.parent_id for c in chunks})
+                if demo.ENABLED and len(chunks) > demo.MAX_CHUNKS_PER_DOCUMENT:
+                    raise HTTPException(413, "This document is too long for the public demo. Try a shorter one.")
 
             if _hybrid_retriever is None:
                 timer.emit({"type": "loading"})
@@ -348,7 +353,39 @@ async def _run_ingest(path: Path, tenant_id: str, timer: StageTimer) -> IngestRe
         shutil.rmtree(path.parent, ignore_errors=True)
 
 
-@router.post("/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
+async def _check_demo_space(filename: str, tenant_id: str) -> None:
+    """Public demo only: caps documents per workspace and overall."""
+    if not demo.ENABLED:
+        return
+    async with async_session_factory() as session:
+        names = set(await session.scalars(
+            select(Document.filename).where(Document.tenant_id == tenant_id)
+        ))
+        total = await session.scalar(select(func.count(Document.id)))
+    if filename not in names and len(names) >= demo.MAX_DOCUMENTS_PER_WORKSPACE:
+        raise HTTPException(409, f"The demo allows {demo.MAX_DOCUMENTS_PER_WORKSPACE} documents each. Remove one first.")
+    if total >= demo.MAX_DOCUMENTS_TOTAL:
+        raise HTTPException(503, "The demo is full right now. Documents are cleared daily, so try again later.")
+
+
+async def _receive_upload(file: UploadFile, tenant_id: str) -> Path:
+    path = await run_in_threadpool(_save_upload, file)
+    try:
+        await _check_demo_space(path.name, tenant_id)
+    except BaseException:
+        shutil.rmtree(path.parent, ignore_errors=True)
+        raise
+    return path
+
+
+# Shared by both ingest routes, so using one does not reset the other
+_limit_ingest = Depends(demo.limit(6, 600))
+_limit_ask = Depends(demo.limit(10, 60))
+# Public demo: one document is indexed at a time
+_ingest_slot = asyncio.Semaphore(1 if demo.ENABLED else 100)
+
+
+@router.post("/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED, dependencies=[_limit_ingest])
 async def ingest_document(
     file: UploadFile = File(..., description="Document file to index (PDF, MD, TXT)"),
     tenant_id: str = Form("default", description="Tenant isolation identifier"),
@@ -359,27 +396,31 @@ async def ingest_document(
     parsing, parent-child chunking, dual indexing (Qdrant + BM25), PostgreSQL metadata.
     The document version is assigned automatically.
     """
-    path = await run_in_threadpool(_save_upload, file)
-    return await _run_ingest(path, tenant_id, StageTimer())
+    path = await _receive_upload(file, tenant_id)
+    async with _ingest_slot:
+        return await _run_ingest(path, tenant_id, StageTimer())
 
 
 # Keeps running ingestions referenced, so they finish even if the browser disconnects
 _ingest_tasks: set = set()
 
 
-@router.post("/ingest/stream")
+@router.post("/ingest/stream", dependencies=[_limit_ingest])
 async def ingest_document_stream(
     file: UploadFile = File(..., description="Document file to index (PDF, MD, TXT)"),
     tenant_id: str = Form("default", description="Tenant isolation identifier"),
 ):
     """Same as /ingest, streaming one JSON event per line as each stage starts and ends."""
-    path = await run_in_threadpool(_save_upload, file)
+    path = await _receive_upload(file, tenant_id)
     events: asyncio.Queue = asyncio.Queue()
 
     async def work():
         try:
-            result = await _run_ingest(path, tenant_id, StageTimer(on_event=events.put_nowait))
+            async with _ingest_slot:
+                result = await _run_ingest(path, tenant_id, StageTimer(on_event=events.put_nowait))
             events.put_nowait({"type": "result", "data": result.model_dump(mode="json")})
+        except HTTPException as e:
+            events.put_nowait({"type": "error", "detail": e.detail})
         except Exception:
             logger.exception("Streaming ingestion failed")
             events.put_nowait({"type": "error"})
@@ -415,7 +456,7 @@ async def list_documents(tenant_id: str = "default"):
         return [DocumentInfo(filename=f, version=v, chunks=c) for f, v, c in rows]
 
 
-@router.delete("/documents", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/documents", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(demo.limit(20, 60))])
 async def remove_document(filename: str, tenant_id: str = "default"):
     """
     Removes a document and all its versions from Qdrant, BM25 and PostgreSQL.
@@ -440,6 +481,33 @@ async def remove_document(filename: str, tenant_id: str = "default"):
             )
 
 
+async def remove_expired_documents() -> None:
+    """Public demo only: clears documents added more than a day ago."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=demo.EXPIRE_HOURS)
+    async with async_session_factory() as session:
+        expired = (await session.execute(
+            select(Document.filename, Document.tenant_id)
+            .group_by(Document.filename, Document.tenant_id)
+            .having(func.max(Document.created_at) < cutoff)
+        )).all()
+    for filename, tenant_id in expired:
+        try:
+            await remove_document(filename, tenant_id)
+        except HTTPException as e:
+            logger.warning("Could not clear an expired document: %s", e.detail)
+
+
+async def demo_upkeep() -> None:
+    """Loads the models before the first visitor arrives, then clears old documents every hour."""
+    while True:
+        try:
+            await run_in_threadpool(get_hybrid_retriever)
+            await remove_expired_documents()
+        except Exception:
+            logger.exception("Demo upkeep failed")
+        await asyncio.sleep(3600)
+
+
 def _ndjson(content) -> StreamingResponse:
     return StreamingResponse(
         content,
@@ -450,6 +518,11 @@ def _ndjson(content) -> StreamingResponse:
 
 
 def _run_ask(request: AskRequest, timer: StageTimer) -> GuardedRAGResponse:
+    with demo.question_slot():
+        return _answer(request, timer)
+
+
+def _answer(request: AskRequest, timer: StageTimer) -> GuardedRAGResponse:
     """Retrieval, context expansion, generation and verification for one question."""
     if _hybrid_retriever is None:
         timer.emit({"type": "loading"})
@@ -502,7 +575,7 @@ def _run_ask(request: AskRequest, timer: StageTimer) -> GuardedRAGResponse:
     return response
 
 
-@router.post("/ask", response_model=GuardedRAGResponse)
+@router.post("/ask", response_model=GuardedRAGResponse, dependencies=[_limit_ask])
 def ask_question(request: AskRequest):
     """
     End-to-End Enterprise RAG Pipeline:
@@ -515,7 +588,7 @@ def ask_question(request: AskRequest):
     return _run_ask(request, StageTimer())
 
 
-@router.post("/ask/stream")
+@router.post("/ask/stream", dependencies=[_limit_ask])
 def ask_question_stream(request: AskRequest):
     """Same as /ask, streaming one JSON event per line as each stage starts and ends."""
     events: queue.Queue = queue.Queue()
@@ -524,6 +597,8 @@ def ask_question_stream(request: AskRequest):
         try:
             response = _run_ask(request, StageTimer(on_event=events.put))
             events.put({"type": "result", "data": response.model_dump(mode="json")})
+        except HTTPException as e:
+            events.put({"type": "error", "detail": e.detail})
         except Exception:
             logger.exception("Streaming question failed")
             events.put({"type": "error"})

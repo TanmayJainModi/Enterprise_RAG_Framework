@@ -209,6 +209,8 @@ Each document is also given a searchable summary, so questions such as "What is 
 
 **Add documents** also lists what is in the workspace, with a Remove option. Removing a document deletes every version of it from Qdrant, BM25 and PostgreSQL. The same is available as `GET /v1/documents?tenant_id=...` and `DELETE /v1/documents?filename=...&tenant_id=...`. There are no logins, so anyone who can reach the server can remove documents.
 
+For a public demo, set `PUBLIC_DEMO=1` (the default in `docker-compose.prod.yml`). Each browser then gets its own workspace, requests are limited per visitor, and documents are deleted after about a day.
+
 The dashboard uses two streaming endpoints, `POST /v1/ask/stream` and `POST /v1/ingest/stream`. They take the same input as `/v1/ask` and `/v1/ingest`, and return one JSON event per line as each stage starts and ends, followed by the result.
 
 ---
