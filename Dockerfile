@@ -5,6 +5,9 @@ FROM python:3.11-slim as base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HUB_OFFLINE=1 \
+    HF_HOME=/models \
+    TORCH_HOME=/models/torch \
+    BM25_INDEX_PATH=/data/bm25_index.pkl \
     APP_HOST=0.0.0.0 \
     APP_PORT=8000
 
@@ -18,7 +21,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy requirements and install python packages
 COPY requirements.txt .
+# CPU build of PyTorch: the default Linux one adds several GB of GPU libraries
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Models ship in the image, because the app runs with Hugging Face downloads turned off
+RUN HF_HUB_OFFLINE=0 python -c "from huggingface_hub import snapshot_download as d; \
+[d(m, ignore_patterns=['*.bin', '*.onnx', 'onnx/*']) for m in ('BAAI/bge-small-en-v1.5', 'BAAI/bge-reranker-base')]" \
+    && mkdir -p /data
 
 # Copy application source code and data assets
 COPY app/ ./app/

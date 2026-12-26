@@ -1,0 +1,24 @@
+# Server settings, used on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Needs a .env file beside it with POSTGRES_PASSWORD (letters and digits only) and, optionally, OPENAI_API_KEY.
+services:
+  qdrant:
+    ports: !reset []
+
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+  rag_api:
+    # The app has no login, so it is reachable only from the server itself or through an SSH tunnel
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://rag_admin:${POSTGRES_PASSWORD}@postgres:5432/enterprise_rag
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - rag_data:/data   # BM25 index, kept across deployments
+
+volumes:
+  rag_data:

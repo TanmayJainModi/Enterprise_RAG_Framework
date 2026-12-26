@@ -1,0 +1,39 @@
+name: Deploy to VM
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: production
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Waits here until a required reviewer of the "production" environment approves
+    environment: production
+    steps:
+      - name: Pull the approved commit on the VM and restart
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key)
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            "$VM_USER@$VM_HOST" bash -s -- "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          cd ~/Enterprise_RAG_Framework
+          git fetch origin main
+          git checkout --detach "$1"
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait --wait-timeout 300 < /dev/null
+          docker image prune -f
+          REMOTE
