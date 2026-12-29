@@ -34,7 +34,8 @@ from app.ingestion.parser import DocumentParser
 from app.ingestion.hasher import compute_file_sha256, evaluate_ingestion_action, IngestionAction
 from app.ingestion.chunker import HierarchicalChunker
 from app.ingestion.summarizer import DocumentSummarizer
-from app.retrieval.hybrid import HybridRetriever
+from app.retrieval.hybrid import HybridRetriever, graph_search_enabled
+from app.generation import llm
 from app.generation.context import ContextReconstructor
 from app.generation.generator import GroundedGenerator
 from app.verification.guardrails import QualityGuardrail, GuardedRAGResponse, RAGResponseStatus
@@ -165,12 +166,14 @@ def pipeline_config() -> Dict[str, Any]:
         "vector_dim": int(os.getenv("DENSE_VECTOR_DIM", 384)),
         "reranker_model": os.getenv("CROSS_ENCODER_RERANKER_MODEL", "BAAI/bge-reranker-base"),
         "candidates": int(os.getenv("TOP_CANDIDATES_FUSED", 20)),
-        "rrf_k": int(os.getenv("RRF_K", 60)),
-        "rrf_dense_weight": float(os.getenv("RRF_DENSE_WEIGHT", 0.7)),
-        "rrf_sparse_weight": float(os.getenv("RRF_SPARSE_WEIGHT", 0.3)),
+        "rrf_k": int(os.getenv("RRF_K", 10)),
+        "rrf_dense_weight": float(os.getenv("RRF_DENSE_WEIGHT", 0.6)),
+        "rrf_sparse_weight": float(os.getenv("RRF_SPARSE_WEIGHT", 0.4)),
+        "graph_search": graph_search_enabled(),
+        "rrf_graph_weight": float(os.getenv("RRF_GRAPH_WEIGHT", 0.8)),
         "relevance_threshold": float(os.getenv("RELEVANCE_THRESHOLD", 0.60)),
         "faithfulness_threshold": 0.80,
-        "llm_model": os.getenv("LLM_MODEL", "gpt-4o-mini") if os.getenv("OPENAI_API_KEY") else None,
+        "llm_model": llm.model_name(),
         "max_upload_mb": MAX_UPLOAD_MB,
         "public_demo": demo.ENABLED,
     }

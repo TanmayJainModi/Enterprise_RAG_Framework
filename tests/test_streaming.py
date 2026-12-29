@@ -50,7 +50,7 @@ def test_ask_streams_every_stage_in_order():
     events = ask(make_retriever())
     done = [e["stage"] for e in events if e.get("state") == "done"]
     assert done == [
-        "dense_lookup", "bm25_lookup", "rrf_fusion", "rerank",
+        "dense_lookup", "bm25_lookup", "graph_lookup", "rrf_fusion", "rerank",
         "context_expansion", "generation", "verification",
     ]
     result = events[-1]

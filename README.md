@@ -9,6 +9,7 @@ Ask questions about your documents and get answers that cite their source. If th
 ## What it does
 
 - **Searches by meaning and by keyword.** Qdrant vector search and BM25 run on every question, and their results are merged by rank.
+- **Connects facts across documents.** Graph search follows shared names from one passage to another, so a question can be answered from several documents together.
 - **Reranks the best matches.** A cross-encoder reads the question and each candidate passage together to put the most relevant first.
 - **Matches small passages, answers from full sections.** Short chunks make search precise. The answer is written from the whole section around them.
 - **Checks its own answers.** Each claim is compared with the source it cites. Unsupported answers are withheld.
@@ -32,8 +33,9 @@ flowchart TD
     subgraph ASK ["Answering a question"]
         Q["Question"] --> DS["Vector search, top 20"]
         Q --> KS["Keyword search, top 20"]
-        DS --> RRF["Reciprocal rank fusion, top 20"]
-        KS --> RRF
+        DS --> GS["Graph search, top 20"]
+        KS --> GS
+        GS --> RRF["Reciprocal rank fusion of all three, top 20"]
         RRF --> RR["Cross-encoder reranking, top 5"]
         RR --> CTX["Expand chunks to full sections"]
         CTX --> GEN["Write the answer with citations"]
@@ -48,8 +50,9 @@ flowchart TD
 | API | FastAPI, with live progress streamed as each step runs |
 | Vector search | Qdrant and `BAAI/bge-small-en-v1.5` embeddings |
 | Keyword search | BM25 (`rank-bm25`), held in memory and saved to disk |
+| Graph search | Personalized PageRank over a graph of names and the passages that mention them, built in memory with SciPy |
 | Reranking | `BAAI/bge-reranker-base` cross-encoder |
-| Answers | OpenAI `gpt-4o-mini` if a key is set. Otherwise, a sentence copied from the best matching section |
+| Answers | Gemini `gemini-3.1-flash-lite`, or OpenAI `gpt-4o-mini`. Without a key, a sentence copied from the best matching section |
 | Records | PostgreSQL |
 | Deployment | Docker Compose, Caddy (HTTPS), GitHub Actions, Azure VM |
 
@@ -57,19 +60,21 @@ flowchart TD
 
 | Strength | Result | Measured on |
 |---|---|---|
-| **Finds the right document** | Ranked first for **18% more questions** than BM25 keyword search (61.0% against 51.7%) | [SciFact](https://github.com/allenai/scifact): 5,183 documents, 300 questions |
-| **Finds the right section** | In the top 3 for **92% of questions**, up from 76% when searching full sections | [SQuAD](https://rajpurkar.github.io/SQuAD-explorer/): long Wikipedia articles, 1,500 questions |
+| **Finds the right document** | Ranked first for **17% more questions** than BM25 keyword search (60.7% against 51.7%) | [SciFact](https://github.com/allenai/scifact): 5,183 documents, 300 questions |
+| **Finds the right section** | In the top 3 for **93% of questions**, up from 81% when searching full sections | [SQuAD](https://rajpurkar.github.io/SQuAD-explorer/): long Wikipedia articles, 1,500 questions |
+| **Connects two documents** | Found both needed articles for **87% of questions**, up from 82% without graph search | [HotpotQA](https://hotpotqa.github.io/): 9,760 passages, 700 questions that need two articles |
 | **Catches changed figures** | Flagged **87%** of correct claims after their numbers were altered | 75 SciFact claims |
 | **Catches unrelated citations** | Flagged **99%** of claims cited to an unrelated document | 456 SciFact claims |
 
-The first result is the full pipeline. The second compares chunks of about 150 words with sections of up to about 800, using hybrid search without reranking. All runs used the project's own chunking, BM25, fusion, reranking and claim checking, with exact in-memory vector search in place of Qdrant.
+The first result is the full pipeline. The second compares chunks of about 150 words with sections of up to about 800, using vector and keyword search without reranking. The third counts questions where both articles were in the final top 5. All runs used the project's own chunking, BM25, fusion, reranking and claim checking, with exact in-memory vector search in place of Qdrant.
 
 ## Engineering highlights
 
 - **Deployed and public.** It runs on Azure over HTTPS, with a manual approval before every release.
 - **Observable.** Every answer includes the time each step took, and the dashboard shows what each step produced.
 - **Safe to retry.** If removing a document fails partway, it stays listed, and removing it again finishes the job.
-- **Works without an LLM.** With no OpenAI key, it answers with sentences copied from the source.
+- **Keeps answering when a model is busy.** It switches to a backup model, then tries the first one again.
+- **Works without an LLM.** With no API key, it answers with sentences copied from the source.
 - **Built for shared use.** The public demo has a workspace per browser, limits per visitor, a queue for busy periods and daily cleanup.
 
 ## Run it locally
@@ -110,10 +115,11 @@ Set these in `.env`. The full list is in [.env.example](.env.example).
 
 | Setting | Default | What it does |
 |---|---|---|
-| `OPENAI_API_KEY` | empty | Turns on answers and summaries written by a language model |
-| `LLM_MODEL` | `gpt-4o-mini` | Which OpenAI model to use |
+| `GEMINI_API_KEY` or `OPENAI_API_KEY` | empty | Turns on answers and summaries written by a language model. Gemini is used if both are set |
+| `LLM_MODEL` | `gemini-3.1-flash-lite` or `gpt-4o-mini` | Which model to try first |
+| `GRAPH_SEARCH` | `1` | Set to `0` to turn graph search off |
 | `TOP_CANDIDATES_FUSED` | `20` | How many passages are reranked |
-| `RRF_DENSE_WEIGHT`, `RRF_SPARSE_WEIGHT` | `0.7`, `0.3` | How much each search counts |
+| `RRF_DENSE_WEIGHT`, `RRF_SPARSE_WEIGHT`, `RRF_GRAPH_WEIGHT` | `0.6`, `0.4`, `0.8` | How much each search counts |
 | `RELEVANCE_THRESHOLD` | `0.60` | Below this score, an answer copied from the text is withheld, and one from the language model needs every claim supported |
 | `MAX_UPLOAD_MB` | `10` | Largest upload |
 | `PUBLIC_DEMO` | `0` | Turns on the limits described under [Deployment](#deployment) |
@@ -175,7 +181,7 @@ The demo has no logins, so `PUBLIC_DEMO=1` adds limits:
 - Each visitor can ask 10 questions a minute and make 6 uploads every 10 minutes.
 - Each workspace holds up to 5 documents, of up to 3 MB each.
 
-Please don't upload anything confidential.
+Text from uploaded documents is sent to Gemini to write answers, so please don't upload anything confidential.
 
 ## Tests and evaluations
 
@@ -193,9 +199,9 @@ The two evaluation scripts contain `D:\` paths that need changing on other compu
 app/
   api/            Routes, request formats and public demo limits
   database/       PostgreSQL connection and tables
-  generation/     Context expansion and answer writing
+  generation/     Context expansion, language models and answer writing
   ingestion/      Parsing, fingerprints, chunking and summaries
-  retrieval/      Vector search, BM25, rank fusion and reranking
+  retrieval/      Vector search, BM25, graph search, rank fusion and reranking
   static/         Dashboard (one HTML file)
   telemetry/      Step timings and live progress events
   verification/   Claim checking and refusals

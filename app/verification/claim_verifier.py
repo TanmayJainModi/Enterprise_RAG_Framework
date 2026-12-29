@@ -54,9 +54,12 @@ class ClaimVerifier:
         # Split on sentence boundaries (period/question/exclamation followed by space or newline)
         raw_sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
         claims = []
-        for raw_s in raw_sentences:
+        for i, raw_s in enumerate(raw_sentences):
             s = raw_s.strip()
             if not s or len(s) < 10:
+                continue
+            # "The limits are as follows:" only introduces the claims after it
+            if s.rstrip("*_ ").endswith(":") and i + 1 < len(raw_sentences) and "[" not in s:
                 continue
             # Find all citations within this specific sentence
             citations = [int(m) for m in re.findall(r"\[(\d+)\]", s)]
@@ -149,6 +152,12 @@ class ClaimVerifier:
                 if score > best_score:
                     best_score = score
                     best_block = block
+            # A claim citing several blocks may join facts from each, so check them together too
+            cited_blocks = [block_map[i] for i in citations if i in block_map]
+            if best_block and len(cited_blocks) > 1:
+                best_score = max(best_score, self._compute_entailment_score(
+                    claim_text, "\n".join(b.parent_text for b in cited_blocks)
+                ))
             # Determine verdict based on entailment threshold
             if best_score >= self.entailment_threshold:
                 status = ClaimVerificationStatus.SUPPORTED

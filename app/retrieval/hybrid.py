@@ -2,7 +2,7 @@
 Two-Stage Hybrid Retrieval Orchestrator (Phase 2: Task 2.3 & 2.4)
 
 Coordinates:
-Stage 1: Fast Parallel Recall (Dense k-NN via Qdrant + Sparse Lexical via BM25)
+Stage 1: Recall (Dense k-NN via Qdrant + Sparse Lexical via BM25 + optional graph search)
 Fusion: Reciprocal Rank Fusion (RRF) -> Top-20 Candidates
 Stage 2: High-Precision Cross-Attention Reranking -> Top-5 Contexts
 """
@@ -11,8 +11,10 @@ from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.bm25 import SparseRetriever
+from app.retrieval.graph import GraphRetriever
 from app.retrieval.fusion import ReciprocalRankFusion
 from app.retrieval.reranker import CrossEncoderReranker
+from app.telemetry.tracker import StageTimer
 
 load_dotenv()
 
@@ -34,6 +36,10 @@ def _summarize_hits(hits: List[Dict[str, Any]], *score_keys: str, limit: int = 5
     }
 
 
+def graph_search_enabled() -> bool:
+    return os.getenv("GRAPH_SEARCH", "1") == "1"
+
+
 class HybridRetriever:
     """
     Unified entry point for enterprise hybrid retrieval with cross-encoder reranking.
@@ -47,9 +53,13 @@ class HybridRetriever:
         reranker: Optional[CrossEncoderReranker] = None,
         candidates_fused: Optional[int] = None,
         final_reranked: Optional[int] = None,
+        graph_search: Optional[bool] = None,
     ):
         self.dense_retriever = dense_retriever or DenseRetriever()
         self.sparse_retriever = sparse_retriever or SparseRetriever()
+        if graph_search is None:
+            graph_search = graph_search_enabled()
+        self.graph_retriever = GraphRetriever(self.sparse_retriever) if graph_search else None
         self.fusion_engine = fusion_engine or ReciprocalRankFusion()
         self.reranker = reranker or CrossEncoderReranker()
         self.candidates_fused = candidates_fused or int(
@@ -71,8 +81,9 @@ class HybridRetriever:
         Executes end-to-end two-stage hybrid retrieval:
         1. Dense Vector Search (Cosine Similarity)
         2. Sparse Lexical Search (BM25)
-        3. Reciprocal Rank Fusion (RRF)
-        4. Cross-Encoder Precision Reranking
+        3. Graph Search over shared names (unless GRAPH_SEARCH=0)
+        4. Reciprocal Rank Fusion (RRF)
+        5. Cross-Encoder Precision Reranking
 
         Args:
             query: User's question or search query.
@@ -84,68 +95,35 @@ class HybridRetriever:
             List of final Top-K chunks sorted by rerank_score.
         """
         target_k = top_k or self.final_reranked
+        limit = self.candidates_fused
+        timer = timer or StageTimer()
 
-        # 1. Stage 1: Fast Parallel Recall
-        if timer:
-            with timer.stage("dense_lookup") as detail:
-                dense_candidates = self.dense_retriever.search(
-                    query=query,
-                    top_k=self.candidates_fused,
-                    tenant_id=tenant_id,
+        # 1. Recall: each search returns its own ranked list
+        with timer.stage("dense_lookup") as detail:
+            dense = self.dense_retriever.search(query=query, top_k=limit, tenant_id=tenant_id)
+            detail.update(_summarize_hits(dense, "score"))
+        with timer.stage("bm25_lookup") as detail:
+            sparse = self.sparse_retriever.search(query=query, top_k=limit, tenant_id=tenant_id)
+            detail.update(_summarize_hits(sparse, "score"))
+        graph = []
+        if self.graph_retriever:
+            with timer.stage("graph_lookup") as detail:
+                graph = self.graph_retriever.search(
+                    query=query, top_k=limit, tenant_id=tenant_id, seed_lists=(dense, sparse)
                 )
-                detail.update(_summarize_hits(dense_candidates, "score"))
-            with timer.stage("bm25_lookup") as detail:
-                sparse_candidates = self.sparse_retriever.search(
-                    query=query,
-                    top_k=self.candidates_fused,
-                    tenant_id=tenant_id,
-                )
-                detail.update(_summarize_hits(sparse_candidates, "score"))
-            with timer.stage("rrf_fusion") as detail:
-                fused_candidates = self.fusion_engine.fuse(
-                    dense_results=dense_candidates,
-                    sparse_results=sparse_candidates,
-                    top_k=self.candidates_fused,
-                )
-                detail.update(_summarize_hits(fused_candidates, "rrf_score", "dense_rank", "sparse_rank"))
-            if not fused_candidates:
-                return []
-            with timer.stage("rerank") as detail:
-                final_results = self.reranker.rerank(
-                    query=query,
-                    candidates=fused_candidates,
-                    top_n=target_k,
-                )
-                detail.update(_summarize_hits(final_results, "rerank_score"))
-            return final_results
+                detail.update(_summarize_hits(graph, "score", "path"))
+                found = {h["chunk_id"] for h in dense + sparse}
+                detail["new"] = sum(h["chunk_id"] not in found for h in graph)
 
-        dense_candidates = self.dense_retriever.search(
-            query=query,
-            top_k=self.candidates_fused,
-            tenant_id=tenant_id,
-        )
-
-        sparse_candidates = self.sparse_retriever.search(
-            query=query,
-            top_k=self.candidates_fused,
-            tenant_id=tenant_id,
-        )
-
-        # 2. Stage 1.5: Reciprocal Rank Fusion (RRF)
-        fused_candidates = self.fusion_engine.fuse(
-            dense_results=dense_candidates,
-            sparse_results=sparse_candidates,
-            top_k=self.candidates_fused,
-        )
-
-        if not fused_candidates:
+        # 2. Fusion by rank
+        with timer.stage("rrf_fusion") as detail:
+            fused = self.fusion_engine.fuse(dense, sparse, top_k=limit, graph_results=graph)
+            detail.update(_summarize_hits(fused, "rrf_score", "dense_rank", "sparse_rank", "graph_rank"))
+        if not fused:
             return []
 
-        # 3. Stage 2: Cross-Engine High-Precision Reranking
-        final_results = self.reranker.rerank(
-            query=query,
-            candidates=fused_candidates,
-            top_n=target_k,
-        )
-
-        return final_results
+        # 3. Precision: the cross-encoder reorders the shortlist
+        with timer.stage("rerank") as detail:
+            final = self.reranker.rerank(query=query, candidates=fused, top_n=target_k)
+            detail.update(_summarize_hits(final, "rerank_score"))
+        return final

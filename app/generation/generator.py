@@ -14,6 +14,7 @@ from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
+from app.generation import llm
 from app.generation.context import ReconstructedContext, CitationBlock
 
 load_dotenv()
@@ -40,39 +41,31 @@ RULES:
 4. If the provided context does NOT contain enough information to answer the question faithfully, you MUST reply:
     "I do not have sufficient information in the provided context to answer this question."
     followed bby a breif description of what information is missing.
-5. Format your ouput clearly in markdown.
+5. Write short plain sentences, each with its own citation. No headings, lists, bold text or introductory lines.
+6. Never describe the context itself. If the question could refer to several documents, name each one and describe it in its own cited sentence.
 
 """
 
 class GroundedGenerator:
     """
     Coordinates LLM generation with citation contract enforcement.
-    Supports OpenAI API and offline testing fallback.
+    Uses Gemini or OpenAI when a key is set (see llm.py), and an offline fallback otherwise.
     """
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
+        client: Optional[Any] = None,
         model_name: Optional[str] = None,
-        temperature: float = 0.0,
         relevance_threshold: Optional[float] = None,
     ):
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.model_name = model_name or os.getenv("LLM_MODEL", "gpt-4o-mini")
-        self.temperature = temperature
+        self.model_name = model_name or llm.model_name() or "offline"
         self.relevance_threshold = (
             relevance_threshold
             if relevance_threshold is not None
             else float(os.getenv("RELEVANCE_THRESHOLD", 0.60))
         )
 
-        self._client = None
-        if self.api_key:
-            try:
-                from openai import OpenAI
-                self._client = OpenAI(api_key=self.api_key)
-            except Exception as e:
-                print(f"[GroundedGenerator] Warning: Could not initialize OpenAI client: {e}")
+        self._client = client or llm.connect()
 
     
     @staticmethod
@@ -127,18 +120,14 @@ class GroundedGenerator:
             
 
         user_prompt = f"CONTEXT:\n{context.formatted_prompt_text}\n\nUSER QUESTION:\n{query}"
-        from_llm = False
-        # 1. Read OpenAI LLM Call if API key configured
+        from_llm, model_name = False, self.model_name
+        # 1. Ask the language model if a key is configured
         if self._client:
             try:
-                response = self._client.chat.completions.create(
-                    model = self.model_name,
-                    temperature = self.temperature,
-                    messages=[
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                )
+                response = llm.ask(self._client, [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ])
                 answer_text = response.choices[0].message.content.strip()
                 usage = {
                     "prompt_tokens": response.usage.prompt_tokens,
@@ -146,9 +135,10 @@ class GroundedGenerator:
                     "total_tokens": response.usage.total_tokens,
                 }
                 from_llm = True
+                model_name = getattr(response, "model", None) or self.model_name
 
             except Exception as e:
-                print(f"[GroundedGenerator] OprnAI API call failed: {e}. Falling back to deteminitstic mode.")
+                print(f"[GroundedGenerator] Language model call failed: {e}. Copying a sentence from the text instead.")
                 answer_text = self._deterministic_fallback(query, context)
                 usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         else:
@@ -170,7 +160,7 @@ class GroundedGenerator:
             cited_indices=cited_indices,
             has_insufficient_context=is_abstaining,
             context_blocks_used=used_blocks,
-            model_name=self.model_name,
+            model_name=model_name,
             from_llm=from_llm,
             token_usage=usage,
         )

@@ -22,6 +22,7 @@ class PipelineLatency(BaseModel):
     """Execution latency breakdown in milliseconds."""
     dense_lookup_ms: float = 0.0
     bm25_lookup_ms: float = 0.0
+    graph_lookup_ms: float = 0.0
     rrf_fusion_ms: float = 0.0
     rerank_ms: float = 0.0
     context_expansion_ms: float = 0.0
@@ -33,6 +34,7 @@ class PipelineLatency(BaseModel):
         return {
             "dense_lookup_ms": round(self.dense_lookup_ms, 2),
             "bm25_lookup_ms": round(self.bm25_lookup_ms, 2),
+            "graph_lookup_ms": round(self.graph_lookup_ms, 2),
             "rrf_fusion_ms": round(self.rrf_fusion_ms, 2),
             "rerank_ms": round(self.rerank_ms, 2),
             "context_expansion_ms": round(self.context_expansion_ms, 2),
@@ -96,6 +98,7 @@ class StageTimer:
         return PipelineLatency(
             dense_lookup_ms=self.stage_times.get("dense_lookup_ms", 0.0),
             bm25_lookup_ms=self.stage_times.get("bm25_lookup_ms", 0.0),
+            graph_lookup_ms=self.stage_times.get("graph_lookup_ms", 0.0),
             rrf_fusion_ms=self.stage_times.get("rrf_fusion_ms", 0.0),
             rerank_ms=self.stage_times.get("rerank_ms", 0.0),
             context_expansion_ms=self.stage_times.get("context_expansion_ms", 0.0),

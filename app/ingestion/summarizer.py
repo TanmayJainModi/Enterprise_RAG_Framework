@@ -6,10 +6,10 @@ single section answers them. The summary chunk gives retrieval something to find
 """
 
 import logging
-import os
 import re
 from typing import List, Optional, Tuple
 
+from app.generation import llm
 from app.ingestion.chunker import HierarchicalChunk
 from app.ingestion.parser import ParsedDocument
 
@@ -56,13 +56,8 @@ def outline(doc: ParsedDocument) -> Tuple[str, List[str]]:
 class DocumentSummarizer:
     """Writes summaries with the LLM when a key is set, otherwise from the document's headings."""
 
-    def __init__(self, client=None, model_name: Optional[str] = None):
-        self.model_name = model_name or os.getenv("LLM_MODEL", "gpt-4o-mini")
-        self._client = client
-        api_key = os.getenv("OPENAI_API_KEY")
-        if client is None and api_key:
-            from openai import OpenAI
-            self._client = OpenAI(api_key=api_key, timeout=60.0)
+    def __init__(self, client=None):
+        self._client = client or llm.connect()
 
     @property
     def uses_llm(self) -> bool:
@@ -76,14 +71,10 @@ class DocumentSummarizer:
         )
         text = " ".join(text.split(" ")[:MAX_PROMPT_WORDS])
         try:
-            response = self._client.chat.completions.create(
-                model=self.model_name,
-                temperature=0,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": f"DOCUMENT ({doc.filename}):\n{text}"},
-                ],
-            )
+            response = llm.ask(self._client, [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": f"DOCUMENT ({doc.filename}):\n{text}"},
+            ], patience=2.0)
             return (response.choices[0].message.content or "").strip() or None
         except Exception:
             logger.exception("Summary request failed, using the document outline instead")

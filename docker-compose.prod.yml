@@ -1,7 +1,7 @@
 # Server settings, used on top of docker-compose.yml:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 # Needs a .env file beside it with POSTGRES_PASSWORD (letters and digits only), SITE_ADDRESS (the
-# public domain, without https://) and, optionally, OPENAI_API_KEY.
+# public domain, without https://) and, optionally, GEMINI_API_KEY or OPENAI_API_KEY.
 services:
   qdrant:
     ports: !reset []
@@ -17,7 +17,10 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://rag_admin:${POSTGRES_PASSWORD}@postgres:5432/enterprise_rag
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      GRAPH_SEARCH: ${GRAPH_SEARCH:-1}
       PUBLIC_DEMO: "1"     # no logins, so limits apply: see app/api/demo.py
       MAX_UPLOAD_MB: "3"
     volumes:
