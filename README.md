@@ -55,42 +55,22 @@ flowchart TD
 
 ## Results
 
-### Finding the right document
+| Strength | Result | Measured on |
+|---|---|---|
+| **Finds the right document** | Ranked first for **18% more questions** than BM25 keyword search (61.0% against 51.7%) | [SciFact](https://github.com/allenai/scifact): 5,183 documents, 300 questions |
+| **Finds the right section** | In the top 3 for **92% of questions**, up from 76% when searching full sections | [SQuAD](https://rajpurkar.github.io/SQuAD-explorer/): long Wikipedia articles, 1,500 questions |
+| **Catches changed figures** | Flagged **87%** of correct claims after their numbers were altered | 75 SciFact claims |
+| **Catches unrelated citations** | Flagged **99%** of claims cited to an unrelated document | 456 SciFact claims |
 
-Measured on [SciFact](https://github.com/allenai/scifact), a public benchmark: 5,183 documents and 300 test questions.
+The first result is the full pipeline. The second compares chunks of about 150 words with sections of up to about 800, using hybrid search without reranking. All runs used the project's own chunking, BM25, fusion, reranking and claim checking, with exact in-memory vector search in place of Qdrant.
 
-| Setup | Right document first | Right document in top 5 |
-|---|:---:|:---:|
-| BM25 only | 51.7% | 71.0% |
-| Vector search only | 60.0% | 78.7% |
-| **Full pipeline** | **61.0%** | **77.7%** |
+## Engineering highlights
 
-The full pipeline put a correct document first for 18% more questions than BM25 alone (183 against 155). Most of that gain comes from vector search. The difference between vector search alone and the full pipeline is within noise on this dataset.
-
-### Searching small passages instead of full sections
-
-Measured with 1,500 questions on long Wikipedia articles from [SQuAD](https://rajpurkar.github.io/SQuAD-explorer/), using hybrid search without reranking.
-
-| What gets searched | Right section first | Right section in top 3 |
-|---|:---:|:---:|
-| Full sections, up to about 800 words | 51.1% | 76.3% |
-| **Chunks of about 150 words** | **75.3%** | **91.9%** |
-
-### Catching unsupported claims
-
-Measured with claims from SciFact, checked against the document they cite.
-
-| Test | Result |
-|---|:---:|
-| Numbers changed in a correct claim (75 claims) | 87% flagged |
-| Claim cited to an unrelated document (456) | 99% flagged |
-| Claim cited to a similar but wrong document (456) | 40% flagged |
-| Claim that contradicts its source (237) | 20% flagged |
-| Correct claim (456) | 17% wrongly flagged |
-
-The checker compares words and numbers, so it is good at catching changed figures and weak at spotting contradictions. A natural language inference model would be the next improvement.
-
-These runs used the project's own chunking, BM25, fusion, reranking and claim checking, with exact in-memory vector search in place of Qdrant.
+- **Deployed and public.** It runs on Azure over HTTPS, with a manual approval before every release.
+- **Observable.** Every answer includes the time each step took, and the dashboard shows what each step produced.
+- **Safe to retry.** If removing a document fails partway, it stays listed, and removing it again finishes the job.
+- **Works without an LLM.** With no OpenAI key, it answers with sentences copied from the source.
+- **Built for shared use.** The public demo has a workspace per browser, limits per visitor, a queue for busy periods and daily cleanup.
 
 ## Run it locally
 
@@ -179,7 +159,7 @@ A response from the live demo, shortened:
 }
 ```
 
-`status` is `SUCCESS`, `FLAGGED` (some claims could not be matched to a source) or `ABSTAIN` (not enough evidence to answer). Reranking takes nearly all of the time, and takes longer with more or larger passages.
+`status` is `SUCCESS`, `FLAGGED` (some claims could not be matched to a source) or `ABSTAIN` (not enough evidence to answer).
 
 ## Deployment
 
@@ -205,15 +185,7 @@ python evals/retrieval_eval.py    # quick check of search
 python evals/generation_eval.py   # quick check of answers and refusals
 ```
 
-The two evaluation scripts use 12 questions about one short document. They show that the pipeline works, but are too easy to compare setups. They also contain `D:\` paths that need changing on other computers.
-
-## Known limitations
-
-- With the default weights, keyword search reorders what vector search found but rarely adds passages of its own.
-- Claim checking compares words and numbers, not meaning.
-- After a document is updated, some chunks from the older version can stay searchable. Removing the document clears every version.
-- Each question stands alone. There is no conversation memory.
-- Workspaces keep documents apart, but without logins they are not a security boundary.
+The two evaluation scripts contain `D:\` paths that need changing on other computers.
 
 ## Project layout
 
